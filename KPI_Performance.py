@@ -37,7 +37,7 @@ st.markdown(
 # 2. DATA LOADER (CACHED PER FILE WITH VERSION BUMP)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v3"
+CACHE_VERSION = "v4"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -192,14 +192,14 @@ site_summary = (
         Avg_Active_User=("Average Active User", "mean"),
     )
 )
-site_summary["Availability (%)"] = (site_summary["Avail_Num"] / site_summary["Avail_Denum"] * 100).round(2)
-site_summary["Accessibility (%)"] = site_summary["Accessibility"].round(2)
-site_summary["Retainability (%)"] = site_summary["Retainability"].round(2)
-site_summary["Payload (GB)"] = site_summary["Payload_GB"].round(2)
-site_summary["DL Thp (Mbps)"] = site_summary["DL_Thp_Mbps"].round(2)
-site_summary["DL PRB (%)"] = site_summary["DL_PRB_Util"].round(2)
-site_summary["Good CQI (%)"] = site_summary["Good_CQI"].round(2)
-site_summary["Avg Users"] = site_summary["Avg_Active_User"].round(1)
+site_summary["Availability (%)"] = (site_summary["Avail_Num"] / site_summary["Avail_Denum"].replace(0, float("nan")) * 100).round(2)
+site_summary["Accessibility (%)"] = pd.to_numeric(site_summary["Accessibility"], errors="coerce").round(2)
+site_summary["Retainability (%)"] = pd.to_numeric(site_summary["Retainability"], errors="coerce").round(2)
+site_summary["Payload (GB)"] = pd.to_numeric(site_summary["Payload_GB"], errors="coerce").round(2)
+site_summary["DL Thp (Mbps)"] = pd.to_numeric(site_summary["DL_Thp_Mbps"], errors="coerce").round(2)
+site_summary["DL PRB (%)"] = pd.to_numeric(site_summary["DL_PRB_Util"], errors="coerce").round(2)
+site_summary["Good CQI (%)"] = pd.to_numeric(site_summary["Good_CQI"], errors="coerce").round(2)
+site_summary["Avg Users"] = pd.to_numeric(site_summary["Avg_Active_User"], errors="coerce").round(1)
 
 below_sla_count = int((site_summary["Availability (%)"] < sla_threshold).sum())
 
@@ -230,7 +230,9 @@ with tab_exec:
             .agg(Num=("Availability Num", "sum"), Denum=("Availability Denum", "sum"))
             .sort_values("Month_Period")
         )
-        monthly_trend["Weighted Availability (%)"] = (monthly_trend["Num"] / monthly_trend["Denum"] * 100).round(2)
+        monthly_trend["Weighted Availability (%)"] = (
+            monthly_trend["Num"] / monthly_trend["Denum"].replace(0, float("nan")) * 100
+        ).round(2)
 
         fig_trend = go.Figure()
         fig_trend.add_trace(
@@ -238,7 +240,7 @@ with tab_exec:
                 x=monthly_trend["Month_Label"],
                 y=monthly_trend["Weighted Availability (%)"],
                 mode="lines+markers+text",
-                text=monthly_trend["Weighted Availability (%)"].apply(lambda v: f"{v:.2f}%"),
+                text=monthly_trend["Weighted Availability (%)"].apply(lambda v: f"{v:.2f}%" if pd.notna(v) else ""),
                 textposition="top center",
                 line=dict(color="#4E79A7", width=3),
                 marker=dict(size=8, color="#4E79A7"),
@@ -271,7 +273,9 @@ with tab_exec:
                 Denum=("Availability Denum", "sum"),
             )
         )
-        reg_summary["Weighted Availability (%)"] = (reg_summary["Num"] / reg_summary["Denum"] * 100).round(2)
+        reg_summary["Weighted Availability (%)"] = (
+            reg_summary["Num"] / reg_summary["Denum"].replace(0, float("nan")) * 100
+        ).round(2)
 
         fig_tree = px.treemap(
             reg_summary,
@@ -397,7 +401,7 @@ with tab_site:
     s_rrc = site_df["RRC Setup SR Num"].sum() / max(site_df["RRC Setup SR Denum"].sum(), 1)
     s_erab = site_df["ERAB Setup SR Num"].sum() / max(site_df["ERAB Setup SR Denum"].sum(), 1)
     s_s1 = site_df["S1 Signaling SR Num"].sum() / max(site_df["S1 Signaling SR Denum"].sum(), 1)
-    s_access = (s_rrc * s_erab * s1_sr if False else (s_rrc * s_erab * s_s1)) * 100
+    s_access = (s_rrc * s_erab * s_s1) * 100
     s_retain = (site_df["Retainability Num"].sum() / max(site_df["Retainability Denum"].sum(), 1)) * 100
     s_payload_gb = site_df["Traffic/Payload (MB)"].sum() / 1024
     s_dl_thp = site_df["User Throughput DL (Mbps)"].mean()
@@ -410,10 +414,10 @@ with tab_site:
     k2.metric("ACCESS SR", f"{s_access:.2f}%")
     k3.metric("RETAIN SR", f"{s_retain:.2f}%")
     k4.metric("PAYLOAD", f"{s_payload_gb:,.1f} GB")
-    k5.metric("DL USER THP", f"{s_dl_thp:.2f} Mbps")
-    k6.metric("DL PRB UTIL", f"{s_dl_prb:.1f}%")
-    k7.metric("GOOD CQI", f"{s_cqi:.1f}%")
-    k8.metric("AVG USERS", f"{s_users:.1f}")
+    k5.metric("DL USER THP", f"{s_dl_thp:.2f} Mbps" if pd.notna(s_dl_thp) else "0.00 Mbps")
+    k6.metric("DL PRB UTIL", f"{s_dl_prb:.1f}%" if pd.notna(s_dl_prb) else "0.0%")
+    k7.metric("GOOD CQI", f"{s_cqi:.1f}%" if pd.notna(s_cqi) else "0.0%")
+    k8.metric("AVG USERS", f"{s_users:.1f}" if pd.notna(s_users) else "0.0")
 
     st.markdown("")
 
@@ -428,10 +432,9 @@ with tab_site:
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%Y")
 
-    # Ensure throughput columns exist even if a file lacks them
     for thp_col in ["Cell Throughput DL (Mbps)", "Cell Throughput UL (Mbps)", "User Throughput DL (Mbps)", "User Throughput UL (Mbps)"]:
         if thp_col not in site_df.columns:
-            site_df[thp_col] = pd.NA
+            site_df[thp_col] = float("nan")
 
     ts_df = (
         site_df.groupby(["Time_Sort", "Time_Label"], as_index=False)
@@ -458,29 +461,36 @@ with tab_site:
         .sort_values("Time_Sort")
     )
 
-    ts_df["Availability (%)"] = (ts_df["Avail_Num"] / ts_df["Avail_Den"].replace(0, pd.NA) * 100).round(2)
-    rrc_t = ts_df["RRC_Num"] / ts_df["RRC_Den"].replace(0, pd.NA)
-    erab_t = ts_df["ERAB_Num"] / ts_df["ERAB_Den"].replace(0, pd.NA)
-    s1_t = ts_df["S1_Num"] / ts_df["S1_Den"].replace(0, pd.NA)
-    ts_df["Accessibility (%)"] = (rrc_t * erab_t * s1_t * 100).round(3)
-    ts_df["Retainability (%)"] = (ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, pd.NA) * 100).round(3)
-    ts_df["Total Payload (GB)"] = ts_df["Total_Payload_GB"].round(2)
-    ts_df["DL PRB (%)"] = ts_df["DL_PRB"].round(2)
-    ts_df["UL PRB (%)"] = ts_df["UL_PRB"].round(2)
+    nan_val = float("nan")
+    ts_df["Availability (%)"] = pd.to_numeric(
+        ts_df["Avail_Num"] / ts_df["Avail_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
 
-    # Smart fallback: use Cell Throughput if populated, else User Throughput
+    rrc_t = ts_df["RRC_Num"] / ts_df["RRC_Den"].replace(0, nan_val)
+    erab_t = ts_df["ERAB_Num"] / ts_df["ERAB_Den"].replace(0, nan_val)
+    s1_t = ts_df["S1_Num"] / ts_df["S1_Den"].replace(0, nan_val)
+    ts_df["Accessibility (%)"] = pd.to_numeric(rrc_t * erab_t * s1_t * 100, errors="coerce").round(3)
+
+    ts_df["Retainability (%)"] = pd.to_numeric(
+        ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(3)
+
+    ts_df["Total Payload (GB)"] = pd.to_numeric(ts_df["Total_Payload_GB"], errors="coerce").round(2)
+    ts_df["DL PRB (%)"] = pd.to_numeric(ts_df["DL_PRB"], errors="coerce").round(2)
+    ts_df["UL PRB (%)"] = pd.to_numeric(ts_df["UL_PRB"], errors="coerce").round(2)
+
     if ts_df["Cell_DL_Thp"].notna().any():
-        ts_df["DL_Thp_Plot"] = ts_df["Cell_DL_Thp"].round(2)
+        ts_df["DL_Thp_Plot"] = pd.to_numeric(ts_df["Cell_DL_Thp"], errors="coerce").round(2)
         dl_thp_title = f"Avg of Cell DL Thp (Mbps) - {chart_suffix}"
     else:
-        ts_df["DL_Thp_Plot"] = ts_df["User_DL_Thp"].round(2)
+        ts_df["DL_Thp_Plot"] = pd.to_numeric(ts_df["User_DL_Thp"], errors="coerce").round(2)
         dl_thp_title = f"Avg of User DL Thp (Mbps) - {chart_suffix}"
 
     if ts_df["Cell_UL_Thp"].notna().any():
-        ts_df["UL_Thp_Plot"] = ts_df["Cell_UL_Thp"].round(2)
+        ts_df["UL_Thp_Plot"] = pd.to_numeric(ts_df["Cell_UL_Thp"], errors="coerce").round(2)
         ul_thp_title = f"Avg of Cell UL Thp (Mbps) - {chart_suffix}"
     else:
-        ts_df["UL_Thp_Plot"] = ts_df["User_UL_Thp"].round(2)
+        ts_df["UL_Thp_Plot"] = pd.to_numeric(ts_df["User_UL_Thp"], errors="coerce").round(2)
         ul_thp_title = f"Avg of User UL Thp (Mbps) - {chart_suffix}"
 
     def render_kpi_chart(df_plot, y_col, title_text, chart_type="line", baseline=None, y_fmt=".2f"):
@@ -505,6 +515,7 @@ with tab_site:
                     mode="lines+markers" if len(df_plot) <= 35 else "lines",
                     line=dict(color="#3B6998", width=2.2),
                     marker=dict(size=5, color="#3B6998"),
+                    connectgaps=False,
                     hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}}</b><extra></extra>",
                 )
             )
@@ -595,12 +606,14 @@ with tab_site:
             Avg_Active_User=("Average Active User", "mean"),
         )
     )
-    date_site_summary["Availability (%)"] = (date_site_summary["Avail_Num"] / date_site_summary["Avail_Denum"] * 100).round(2)
-    date_site_summary["Payload (GB)"] = date_site_summary["Payload_GB"].round(2)
-    date_site_summary["DL Thp (Mbps)"] = date_site_summary["DL_Thp_Mbps"].round(2)
-    date_site_summary["DL PRB (%)"] = date_site_summary["DL_PRB_Util"].round(2)
-    date_site_summary["Good CQI (%)"] = date_site_summary["Good_CQI"].round(2)
-    date_site_summary["Avg Users"] = date_site_summary["Avg_Active_User"].round(1)
+    date_site_summary["Availability (%)"] = pd.to_numeric(
+        date_site_summary["Avail_Num"] / date_site_summary["Avail_Denum"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
+    date_site_summary["Payload (GB)"] = pd.to_numeric(date_site_summary["Payload_GB"], errors="coerce").round(2)
+    date_site_summary["DL Thp (Mbps)"] = pd.to_numeric(date_site_summary["DL_Thp_Mbps"], errors="coerce").round(2)
+    date_site_summary["DL PRB (%)"] = pd.to_numeric(date_site_summary["DL_PRB_Util"], errors="coerce").round(2)
+    date_site_summary["Good CQI (%)"] = pd.to_numeric(date_site_summary["Good_CQI"], errors="coerce").round(2)
+    date_site_summary["Avg Users"] = pd.to_numeric(date_site_summary["Avg_Active_User"], errors="coerce").round(1)
 
     top_sites = date_site_summary.nlargest(15, rank_by).copy()
     top_sites["Label"] = top_sites["Site ID"] + " (" + top_sites["Site Name"].str[:16] + ")"

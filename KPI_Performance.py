@@ -152,6 +152,7 @@ if filtered_df.empty:
 # ---------------------------------------------------------
 min_dt = filtered_df["Date_Parsed"].min().strftime("%d %b %Y")
 max_dt = filtered_df["Date_Parsed"].max().strftime("%d %b %Y")
+nan_val = float("nan")
 
 st.title("📡 BAKTI 4G LTE Network & Site KPI Monitor")
 st.caption(
@@ -175,32 +176,40 @@ weighted_retain = (ret_num / ret_den * 100) if ret_den > 0 else 0.0
 
 total_payload_tb = filtered_df["Traffic/Payload (MB)"].sum() / (1024 * 1024)
 
-site_summary = (
-    filtered_df.groupby(
-        ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
-        as_index=False,
-    )
-    .agg(
-        Avail_Num=("Availability Num", "sum"),
-        Avail_Denum=("Availability Denum", "sum"),
-        Accessibility=("Accessibility (%)", "mean"),
-        Retainability=("Retainability (%)", "mean"),
-        Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
-        DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
-        DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
-        Good_CQI=("Good CQI (%)", "mean"),
-        Avg_Active_User=("Average Active User", "mean"),
-    )
-)
-site_summary["Availability (%)"] = (site_summary["Avail_Num"] / site_summary["Avail_Denum"].replace(0, float("nan")) * 100).round(2)
-site_summary["Accessibility (%)"] = pd.to_numeric(site_summary["Accessibility"], errors="coerce").round(2)
-site_summary["Retainability (%)"] = pd.to_numeric(site_summary["Retainability"], errors="coerce").round(2)
-site_summary["Payload (GB)"] = pd.to_numeric(site_summary["Payload_GB"], errors="coerce").round(2)
-site_summary["DL Thp (Mbps)"] = pd.to_numeric(site_summary["DL_Thp_Mbps"], errors="coerce").round(2)
-site_summary["DL PRB (%)"] = pd.to_numeric(site_summary["DL_PRB_Util"], errors="coerce").round(2)
-site_summary["Good CQI (%)"] = pd.to_numeric(site_summary["Good_CQI"], errors="coerce").round(2)
-site_summary["Avg Users"] = pd.to_numeric(site_summary["Avg_Active_User"], errors="coerce").round(1)
 
+def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
+    summary = (
+        df_source.groupby(
+            ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
+            as_index=False,
+        )
+        .agg(
+            Avail_Num=("Availability Num", "sum"),
+            Avail_Denum=("Availability Denum", "sum"),
+            Accessibility=("Accessibility (%)", "mean"),
+            Retainability=("Retainability (%)", "mean"),
+            Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
+            DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
+            DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
+            Good_CQI=("Good CQI (%)", "mean"),
+            Avg_Active_User=("Average Active User", "mean"),
+        )
+    )
+    summary["Availability (%)"] = pd.to_numeric(
+        summary["Avail_Num"] / summary["Avail_Denum"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
+    summary["Accessibility (%)"] = pd.to_numeric(summary["Accessibility"], errors="coerce").round(2)
+    summary["Retainability (%)"] = pd.to_numeric(summary["Retainability"], errors="coerce").round(2)
+    summary["Payload (GB)"] = pd.to_numeric(summary["Payload_GB"], errors="coerce").round(2)
+    summary["DL Thp (Mbps)"] = pd.to_numeric(summary["DL_Thp_Mbps"], errors="coerce").round(2)
+    summary["DL PRB (%)"] = pd.to_numeric(summary["DL_PRB_Util"], errors="coerce").round(2)
+    summary["Good CQI (%)"] = pd.to_numeric(summary["Good_CQI"], errors="coerce").round(2)
+    summary["Avg Users"] = pd.to_numeric(summary["Avg_Active_User"], errors="coerce").round(1)
+    summary["Label"] = summary["Site ID"] + " (" + summary["Site Name"].str[:14] + ")"
+    return summary
+
+
+site_summary = build_site_summary(filtered_df)
 below_sla_count = int((site_summary["Availability (%)"] < sla_threshold).sum())
 
 # ---------------------------------------------------------
@@ -231,7 +240,7 @@ with tab_exec:
             .sort_values("Month_Period")
         )
         monthly_trend["Weighted Availability (%)"] = (
-            monthly_trend["Num"] / monthly_trend["Denum"].replace(0, float("nan")) * 100
+            monthly_trend["Num"] / monthly_trend["Denum"].replace(0, nan_val) * 100
         ).round(2)
 
         fig_trend = go.Figure()
@@ -274,7 +283,7 @@ with tab_exec:
             )
         )
         reg_summary["Weighted Availability (%)"] = (
-            reg_summary["Num"] / reg_summary["Denum"].replace(0, float("nan")) * 100
+            reg_summary["Num"] / reg_summary["Denum"].replace(0, nan_val) * 100
         ).round(2)
 
         fig_tree = px.treemap(
@@ -324,7 +333,7 @@ with tab_exec:
     )
 
 # =========================================================
-# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + TOP/WORST 10)
+# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + INDEPENDENT TOP/WORST 10)
 # =========================================================
 with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
@@ -334,7 +343,7 @@ with tab_site:
 
     with ctrl1:
         date_range = st.date_input(
-            "📅 Filter Tanggal (Start – End):",
+            "📅 Filter Tanggal Grafik KPI (Start – End):",
             value=(min_date_avail, max_date_avail),
             min_value=min_date_avail,
             max_value=max_date_avail,
@@ -354,7 +363,7 @@ with tab_site:
 
     with ctrl3:
         date_granularity = st.selectbox(
-            "🗓️ Kategori Tanggal (Axis):",
+            "🗓️ Kategori Tanggal Grafik (Axis):",
             ["Day", "Month", "Year"],
             index=0,
             key="date_granularity_selector",
@@ -394,7 +403,7 @@ with tab_site:
         st.warning("Tidak ada data untuk site tersebut pada rentang tanggal yang dipilih.")
         st.stop()
 
-    st.info(f"**Scope Aktif:** {scope_title}")
+    st.info(f"**Scope Grafik KPI:** {scope_title}")
 
     # --- TOP 8 COMPACT KPI SCOREBOARDS ---
     s_avail = (site_df["Availability Num"].sum() / max(site_df["Availability Denum"].sum(), 1)) * 100
@@ -434,7 +443,7 @@ with tab_site:
 
     for thp_col in ["Cell Throughput DL (Mbps)", "Cell Throughput UL (Mbps)", "User Throughput DL (Mbps)", "User Throughput UL (Mbps)"]:
         if thp_col not in site_df.columns:
-            site_df[thp_col] = float("nan")
+            site_df[thp_col] = nan_val
 
     ts_df = (
         site_df.groupby(["Time_Sort", "Time_Label"], as_index=False)
@@ -461,7 +470,6 @@ with tab_site:
         .sort_values("Time_Sort")
     )
 
-    nan_val = float("nan")
     ts_df["Availability (%)"] = pd.to_numeric(
         ts_df["Avail_Num"] / ts_df["Avail_Den"].replace(0, nan_val) * 100, errors="coerce"
     ).round(2)
@@ -579,31 +587,10 @@ with tab_site:
 
     st.divider()
 
-    # --- TOP 10 & WORST 10 SITES RANKING ---
-    date_site_summary = (
-        date_filtered_df.groupby(
-            ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
-            as_index=False,
-        )
-        .agg(
-            Avail_Num=("Availability Num", "sum"),
-            Avail_Denum=("Availability Denum", "sum"),
-            Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
-            DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
-            DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
-            Good_CQI=("Good CQI (%)", "mean"),
-            Avg_Active_User=("Average Active User", "mean"),
-        )
-    )
-    date_site_summary["Availability (%)"] = pd.to_numeric(
-        date_site_summary["Avail_Num"] / date_site_summary["Avail_Denum"].replace(0, nan_val) * 100, errors="coerce"
-    ).round(2)
-    date_site_summary["Payload (GB)"] = pd.to_numeric(date_site_summary["Payload_GB"], errors="coerce").round(2)
-    date_site_summary["DL Thp (Mbps)"] = pd.to_numeric(date_site_summary["DL_Thp_Mbps"], errors="coerce").round(2)
-    date_site_summary["DL PRB (%)"] = pd.to_numeric(date_site_summary["DL_PRB_Util"], errors="coerce").round(2)
-    date_site_summary["Good CQI (%)"] = pd.to_numeric(date_site_summary["Good_CQI"], errors="coerce").round(2)
-    date_site_summary["Avg Users"] = pd.to_numeric(date_site_summary["Avg_Active_User"], errors="coerce").round(1)
-    date_site_summary["Label"] = date_site_summary["Site ID"] + " (" + date_site_summary["Site Name"].str[:14] + ")"
+    # --- INDEPENDENT TOP 10 & WORST 10 SITES RANKING ---
+    st.subheader("🏅 Site Performance Ranking (Top 10 & Worst 10)")
+
+    rk_ctrl1, rk_ctrl2, rk_ctrl3 = st.columns([1.2, 1, 1.4])
 
     rank_metric_options = [
         "Payload (GB)",
@@ -614,27 +601,72 @@ with tab_site:
         "Availability (%)",
     ]
 
+    with rk_ctrl1:
+        shared_rank_metric = st.selectbox(
+            "📊 Pilih Metrik Ranking (Top & Worst):",
+            rank_metric_options,
+            index=0,
+            key="shared_rank_metric_selector",
+        )
+
+    with rk_ctrl2:
+        rank_period_type = st.selectbox(
+            "⏱️ Periode Ranking:",
+            ["Day", "Week", "Month", "Year"],
+            index=2,  # Default: Month
+            key="rank_period_type_selector",
+        )
+
+    # Build period options dynamically from filtered_df (latest first)
+    rank_base_df = filtered_df.copy()
+    if rank_period_type == "Day":
+        rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.floor("D")
+        rank_base_df["P_Label"] = rank_base_df["Date_Parsed"].dt.strftime("%d %b %Y")
+    elif rank_period_type == "Week":
+        w_period = rank_base_df["Date_Parsed"].dt.to_period("W")
+        rank_base_df["P_Sort"] = w_period.dt.start_time
+        rank_base_df["P_Label"] = (
+            w_period.dt.start_time.dt.strftime("%Y-W%V (")
+            + w_period.dt.start_time.dt.strftime("%d %b")
+            + " – "
+            + w_period.dt.end_time.dt.strftime("%d %b %Y)")
+        )
+    elif rank_period_type == "Month":
+        rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
+        rank_base_df["P_Label"] = rank_base_df["Date_Parsed"].dt.strftime("%b %Y")
+    else:  # Year
+        rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
+        rank_base_df["P_Label"] = rank_base_df["Date_Parsed"].dt.strftime("%Y")
+
+    period_choices_df = (
+        rank_base_df[["P_Sort", "P_Label"]]
+        .dropna()
+        .drop_duplicates()
+        .sort_values("P_Sort", ascending=False)
+    )
+    period_labels_list = period_choices_df["P_Label"].tolist()
+
+    with rk_ctrl3:
+        selected_rank_period = st.selectbox(
+            f"📅 Pilih Tanggal ({rank_period_type}):",
+            period_labels_list,
+            index=0,
+            key="selected_rank_period_value",
+        )
+
+    rank_period_df = rank_base_df[rank_base_df["P_Label"] == selected_rank_period].copy()
+    rank_site_summary = build_site_summary(rank_period_df)
+
     rank_left, rank_right = st.columns(2)
 
     with rank_left:
-        t_head1, t_head2 = st.columns([1.6, 1])
-        with t_head1:
-            st.subheader("🏆 Top 10 Sites")
-        with t_head2:
-            top_rank_by = st.selectbox(
-                "Metrik Top 10:",
-                rank_metric_options,
-                index=0,
-                label_visibility="collapsed",
-                key="top10_rank_metric",
-            )
-
-        top10_sites = date_site_summary.dropna(subset=[top_rank_by]).nlargest(10, top_rank_by).copy()
+        st.markdown(f"**🏆 Top 10 Sites — {shared_rank_metric} ({selected_rank_period})**")
+        top10_sites = rank_site_summary.dropna(subset=[shared_rank_metric]).nlargest(10, shared_rank_metric).copy()
         fig_top10 = px.bar(
             top10_sites,
             x="Label",
-            y=top_rank_by,
-            text=top_rank_by,
+            y=shared_rank_metric,
+            text=shared_rank_metric,
             color_discrete_sequence=["#4E79A7"],
         )
         fig_top10.update_traces(texttemplate="%{text:,.1f}", textposition="outside")
@@ -642,31 +674,20 @@ with tab_site:
             height=340,
             margin=dict(l=10, r=10, t=30, b=10),
             xaxis_title="",
-            yaxis_title=top_rank_by,
+            yaxis_title=shared_rank_metric,
             xaxis_tickangle=-35,
             plot_bgcolor="white",
         )
         st.plotly_chart(fig_top10, use_container_width=True)
 
     with rank_right:
-        w_head1, w_head2 = st.columns([1.6, 1])
-        with w_head1:
-            st.subheader("📉 Worst 10 Sites")
-        with w_head2:
-            worst_rank_by = st.selectbox(
-                "Metrik Worst 10:",
-                rank_metric_options,
-                index=0,
-                label_visibility="collapsed",
-                key="worst10_rank_metric",
-            )
-
-        worst10_sites = date_site_summary.dropna(subset=[worst_rank_by]).nsmallest(10, worst_rank_by).copy()
+        st.markdown(f"**📉 Worst 10 Sites — {shared_rank_metric} ({selected_rank_period})**")
+        worst10_sites = rank_site_summary.dropna(subset=[shared_rank_metric]).nsmallest(10, shared_rank_metric).copy()
         fig_worst10 = px.bar(
             worst10_sites,
             x="Label",
-            y=worst_rank_by,
-            text=worst_rank_by,
+            y=shared_rank_metric,
+            text=shared_rank_metric,
             color_discrete_sequence=["#E15759"],
         )
         fig_worst10.update_traces(texttemplate="%{text:,.1f}", textposition="outside")
@@ -674,7 +695,7 @@ with tab_site:
             height=340,
             margin=dict(l=10, r=10, t=30, b=10),
             xaxis_title="",
-            yaxis_title=worst_rank_by,
+            yaxis_title=shared_rank_metric,
             xaxis_tickangle=-35,
             plot_bgcolor="white",
         )
@@ -682,21 +703,21 @@ with tab_site:
 
     st.divider()
 
-    # --- BOTTOM DUAL WATCHLIST TABLES ---
+    # --- BOTTOM DUAL WATCHLIST TABLES (ALIGNED WITH RANKING PERIOD) ---
     w_left, w_right = st.columns(2)
-    date_below_sla = int((date_site_summary["Availability (%)"] < sla_threshold).sum())
-    date_high_prb = int((date_site_summary["DL PRB (%)"] >= prb_threshold).sum())
+    rank_below_sla = int((rank_site_summary["Availability (%)"] < sla_threshold).sum())
+    rank_high_prb = int((rank_site_summary["DL PRB (%)"] >= prb_threshold).sum())
 
     with w_left:
         h1, h2 = st.columns([3, 1])
         with h1:
-            st.markdown(f"**🚨 Worst Availability Sites (`< {sla_threshold:.1f}% SLA`: {date_below_sla} Site)**")
+            st.markdown(f"**🚨 Worst Availability Sites — {selected_rank_period} (`< {sla_threshold:.1f}% SLA`: {rank_below_sla} Site)**")
         with h2:
-            worst_avail_df = date_site_summary.sort_values("Availability (%)", ascending=True).copy()
+            worst_avail_df = rank_site_summary.sort_values("Availability (%)", ascending=True).copy()
             st.download_button(
                 "⬇️ CSV",
                 data=worst_avail_df.to_csv(index=False).encode("utf-8"),
-                file_name="worst_availability_sites.csv",
+                file_name=f"worst_availability_{selected_rank_period.replace(' ', '_')}.csv",
                 mime="text/csv",
                 key="dl_worst_avail",
             )
@@ -718,13 +739,13 @@ with tab_site:
     with w_right:
         h3, h4 = st.columns([3, 1])
         with h3:
-            st.markdown(f"**🔥 High DL PRB Utilization Sites (`>= {prb_threshold:.0f}%`: {date_high_prb} Site)**")
+            st.markdown(f"**🔥 High DL PRB Utilization Sites — {selected_rank_period} (`>= {prb_threshold:.0f}%`: {rank_high_prb} Site)**")
         with h4:
-            high_prb_df = date_site_summary.sort_values("DL PRB (%)", ascending=False).copy()
+            high_prb_df = rank_site_summary.sort_values("DL PRB (%)", ascending=False).copy()
             st.download_button(
                 "⬇️ CSV",
                 data=high_prb_df.to_csv(index=False).encode("utf-8"),
-                file_name="high_prb_sites.csv",
+                file_name=f"high_prb_{selected_rank_period.replace(' ', '_')}.csv",
                 mime="text/csv",
                 key="dl_high_prb",
             )

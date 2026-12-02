@@ -188,6 +188,22 @@ def get_bakti_logo_html() -> str:
     """
 
 
+def render_collab_banner(title_text: str, meta_html: str) -> str:
+    alita_logo_html = get_alita_logo_html()
+    bakti_logo_html = get_bakti_logo_html()
+    return f"""
+    <div class="collab-banner">
+        <div class="collab-logo-box">{alita_logo_html}</div>
+        <div class="collab-center">
+            <div class="collab-title">{html.escape(title_text)}</div>
+            <div class="collab-subtitle">Kemitraan Operasional PT Alita Praya Mitra &amp; BAKTI Komdigi RI</div>
+            <div class="collab-meta">{meta_html}</div>
+        </div>
+        <div class="collab-logo-box right">{bakti_logo_html}</div>
+    </div>
+    """
+
+
 def render_capture_button(
     filename_prefix: str,
     filename_tag: str,
@@ -290,7 +306,6 @@ def render_capture_button(
                         return;
                     }}
 
-                    // Use Streamlit's main scrollable block container so elements below viewport fold are never clipped
                     const mainContainer =
                         pDoc.querySelector('[data-testid="stMainBlockContainer"]') ||
                         pDoc.querySelector('.block-container') ||
@@ -463,7 +478,7 @@ def build_sun_sat_week_cols(dt_series: pd.Series):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v16"
+CACHE_VERSION = "v17"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -478,7 +493,8 @@ NEEDED_COLS = [
     "User Throughput DL (Mbps)", "User Throughput UL (Mbps)",
     "Cell Throughput DL (Mbps)", "Cell Throughput UL (Mbps)",
     "DL PRB Utilization (%)", "UL PRB Utilization (%)",
-    "Good CQI (%)", "Average Active User", "Max Active User",
+    "Average CQI", "Avg CQI", "CQI", "Good CQI (%)",
+    "Average Active User", "Max Active User",
 ]
 
 
@@ -511,6 +527,11 @@ def load_single_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
     for col in df.columns:
         if col not in text_cols:
             df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    # Standardize Average CQI column across CSV variants
+    cqi_candidates = ["Average CQI", "Avg CQI", "CQI", "Good CQI (%)"]
+    found_cqi = next((c for c in cqi_candidates if c in df.columns), None)
+    df["Avg_CQI_Val"] = df[found_cqi] if found_cqi else float("nan")
 
     return df
 
@@ -606,7 +627,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
             Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
             DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
             DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
-            Good_CQI=("Good CQI (%)", "mean"),
+            Avg_CQI=("Avg_CQI_Val", "mean"),
             Max_Active_User=("Max Active User", "max"),
             Down_Days=("Availability (%)", lambda x: int((x == 0).sum())),
         )
@@ -630,7 +651,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
     summary["Payload (GB)"] = pd.to_numeric(summary["Payload_GB"], errors="coerce").round(2)
     summary["DL Thp (Mbps)"] = pd.to_numeric(summary["DL_Thp_Mbps"], errors="coerce").round(2)
     summary["DL PRB (%)"] = pd.to_numeric(summary["DL_PRB_Util"], errors="coerce").round(2)
-    summary["Good CQI (%)"] = pd.to_numeric(summary["Good_CQI"], errors="coerce").round(2)
+    summary["Avg CQI"] = pd.to_numeric(summary["Avg_CQI"], errors="coerce").round(2)
     summary["Max Active User"] = pd.to_numeric(summary["Max_Active_User"], errors="coerce").round(0)
     summary["Prov"] = summary["Provinsi"].map(lambda p: PROV_SHORT.get(p, p))
     summary["Label"] = summary["Site ID"] + " (" + summary["Site Name"].str[:14] + ")"
@@ -880,24 +901,13 @@ with tab_prov:
     st.markdown('<div id="report-capture-start"></div>', unsafe_allow_html=True)
 
     # OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
-    alita_logo_html = get_alita_logo_html()
-    bakti_logo_html = get_bakti_logo_html()
     active_sites_focus = focus_df["Site ID"].nunique()
+    prov_meta_html = (
+        f"Periode Laporan: <b>{html.escape(focus_badge_label)}</b> &nbsp;|&nbsp; "
+        f"Total Site Aktif: <b>{active_sites_focus} Site</b>"
+    )
     st.markdown(
-        f"""
-        <div class="collab-banner">
-            <div class="collab-logo-box">{alita_logo_html}</div>
-            <div class="collab-center">
-                <div class="collab-title">DASHBOARD MONITORING SLA &amp; KPI NETWORK — PAKET 6</div>
-                <div class="collab-subtitle">Kemitraan Operasional PT Alita Praya Mitra &amp; BAKTI Komdigi RI</div>
-                <div class="collab-meta">
-                    Periode Laporan: <b>{html.escape(focus_badge_label)}</b> &nbsp;|&nbsp;
-                    Total Site Aktif: <b>{active_sites_focus} Site</b>
-                </div>
-            </div>
-            <div class="collab-logo-box right">{bakti_logo_html}</div>
-        </div>
-        """,
+        render_collab_banner("DASHBOARD MONITORING SLA & KPI NETWORK — PAKET 6", prov_meta_html),
         unsafe_allow_html=True,
     )
 
@@ -1321,81 +1331,99 @@ with tab_prov:
 
 
 # =========================================================
-# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + TOP/WORST 10)
+# TAB 2: SITE-LEVEL KPI MONITOR (HEADER BANNER + 9-GRID KPI + TOP/WORST 10)
 # =========================================================
 with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
     max_date_avail = filtered_df["Date_Parsed"].max().date()
 
-    ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.15, 1.70, 0.95, 0.72])
+    with st.container(border=True):
+        ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.15, 1.70, 0.95, 0.72])
 
-    with ctrl1:
-        date_range = st.date_input(
-            "📅 Filter Tanggal Grafik KPI (Start – End):",
-            value=(min_date_avail, max_date_avail),
-            min_value=min_date_avail,
-            max_value=max_date_avail,
-            key="site_date_range",
-        )
+        with ctrl1:
+            date_range = st.date_input(
+                "📅 Filter Tanggal Grafik KPI (Start – End):",
+                value=(min_date_avail, max_date_avail),
+                min_value=min_date_avail,
+                max_value=max_date_avail,
+                key="site_date_range",
+            )
 
-    with ctrl2:
-        site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
-            (site_meta_df["Site ID"] + " | " + site_meta_df["Site ID Opsel"] + " - " + site_meta_df["Site Name"]).tolist()
-        )
-        selected_site_label = st.selectbox(
-            "🎯 Pilih Site ID:",
-            site_options,
-            index=0,
-            key="site_id_selector",
-        )
+        with ctrl2:
+            site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
+                (site_meta_df["Site ID"] + " | " + site_meta_df["Site ID Opsel"] + " - " + site_meta_df["Site Name"]).tolist()
+            )
+            selected_site_label = st.selectbox(
+                "🎯 Pilih Site ID:",
+                site_options,
+                index=0,
+                key="site_id_selector",
+            )
 
-    with ctrl3:
-        date_granularity = st.selectbox(
-            "🗓️ Kategori Tanggal Grafik (Axis):",
-            ["Day", "Week", "Month", "Year"],
-            index=0,
-            key="date_granularity_selector",
-        )
+        with ctrl3:
+            date_granularity = st.selectbox(
+                "🗓️ Kategori Tanggal Grafik (Axis):",
+                ["Day", "Week", "Month", "Year"],
+                index=0,
+                key="date_granularity_selector",
+            )
 
-    if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
-        start_d, end_d = date_range[0], date_range[1]
-    elif isinstance(date_range, (tuple, list)) and len(date_range) == 1:
-        start_d = end_d = date_range[0]
-    else:
-        start_d = end_d = date_range
+        if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
+            start_d, end_d = date_range[0], date_range[1]
+        elif isinstance(date_range, (tuple, list)) and len(date_range) == 1:
+            start_d = end_d = date_range[0]
+        else:
+            start_d = end_d = date_range
 
-    date_filtered_df = filtered_df[
-        (filtered_df["Date_Parsed"].dt.date >= start_d)
-        & (filtered_df["Date_Parsed"].dt.date <= end_d)
-    ].copy()
+        date_filtered_df = filtered_df[
+            (filtered_df["Date_Parsed"].dt.date >= start_d)
+            & (filtered_df["Date_Parsed"].dt.date <= end_d)
+        ].copy()
 
-    if date_filtered_df.empty:
-        st.warning("Tidak ada data pada rentang tanggal yang dipilih.")
-        st.stop()
+        if date_filtered_df.empty:
+            st.warning("Tidak ada data pada rentang tanggal yang dipilih.")
+            st.stop()
 
-    if selected_site_label == "ALL SITES (Aggregate Terfilter)":
-        site_df = date_filtered_df.copy()
-        chart_suffix = "ALL SITES"
-        scope_title = f"Agregat {site_df['Site ID'].nunique()} Site Terfilter ({start_d.strftime('%d %b %Y')} – {end_d.strftime('%d %b %Y')})"
-    else:
-        chosen_site_id = selected_site_label.split(" | ")[0].strip()
-        site_df = date_filtered_df[date_filtered_df["Site ID"] == chosen_site_id].copy()
-        chart_suffix = chosen_site_id
-        meta_row = site_meta_df[site_meta_df["Site ID"] == chosen_site_id].iloc[0]
-        scope_title = (
-            f"{meta_row['Site ID']} ({meta_row['Site ID Opsel']}) — {meta_row['Site Name']} | "
-            f"{meta_row['Kab/Kota']}, {meta_row['Provinsi']} | {meta_row['Satellite/MW Brand']} ({meta_row['Status']})"
-        )
+        period_str = f"{start_d.strftime('%d %b %Y')} – {end_d.strftime('%d %b %Y')}"
 
-    with ctrl4:
-        render_capture_button("Site_KPI_Report", chart_suffix, "site-capture-start", "site-capture-end")
+        if selected_site_label == "ALL SITES (Aggregate Terfilter)":
+            site_df = date_filtered_df.copy()
+            chart_suffix = "ALL SITES"
+            scope_title = f"Agregat {site_df['Site ID'].nunique()} Site Terfilter ({period_str})"
+            site_banner_meta = (
+                f"Scope: <b>ALL SITES ({site_df['Site ID'].nunique()} Site Terfilter)</b> &nbsp;|&nbsp; "
+                f"Periode: <b>{html.escape(period_str)}</b>"
+            )
+        else:
+            chosen_site_id = selected_site_label.split(" | ")[0].strip()
+            site_df = date_filtered_df[date_filtered_df["Site ID"] == chosen_site_id].copy()
+            chart_suffix = chosen_site_id
+            meta_row = site_meta_df[site_meta_df["Site ID"] == chosen_site_id].iloc[0]
+            scope_title = (
+                f"{meta_row['Site ID']} ({meta_row['Site ID Opsel']}) — {meta_row['Site Name']} | "
+                f"{meta_row['Kab/Kota']}, {meta_row['Provinsi']} | {meta_row['Satellite/MW Brand']} ({meta_row['Status']})"
+            )
+            site_banner_meta = (
+                f"Site: <b>{html.escape(str(meta_row['Site ID']))} ({html.escape(str(meta_row['Site ID Opsel']))}) — "
+                f"{html.escape(str(meta_row['Site Name']))}</b> &nbsp;|&nbsp; "
+                f"{html.escape(str(meta_row['Kab/Kota']))}, {html.escape(str(meta_row['Provinsi']))} &nbsp;|&nbsp; "
+                f"Periode: <b>{html.escape(period_str)}</b>"
+            )
+
+        with ctrl4:
+            render_capture_button("Site_KPI_Report", chart_suffix, "site-capture-start", "site-capture-end")
 
     if site_df.empty:
         st.warning("Tidak ada data untuk site tersebut pada rentang tanggal yang dipilih.")
         st.stop()
 
-    # CAPTURE START ANCHOR (TAB 2: SCOPE BANNER -> 8 SCOREBOARDS -> 9 KPI CHARTS)
+    # CAPTURE START ANCHOR (TAB 2: OFFICIAL BANNER -> SCOPE -> 8 SCOREBOARDS -> 9 KPI CHARTS)
     st.markdown('<div id="site-capture-start"></div>', unsafe_allow_html=True)
+
+    st.markdown(
+        render_collab_banner("SITE-LEVEL KPI PERFORMANCE MONITOR — PAKET 6", site_banner_meta),
+        unsafe_allow_html=True,
+    )
 
     st.info(f"**Scope Grafik KPI:** {scope_title}")
 
@@ -1409,7 +1437,7 @@ with tab_site:
     s_payload_gb = site_df["Traffic/Payload (MB)"].sum() / 1024
     s_dl_thp = site_df["User Throughput DL (Mbps)"].mean()
     s_dl_prb = site_df["DL PRB Utilization (%)"].mean()
-    s_cqi = site_df["Good CQI (%)"].mean()
+    s_avg_cqi = site_df["Avg_CQI_Val"].mean()
     s_max_users = site_df["Max Active User"].max()
 
     k1, k2, k3, k4, k5, k6, k7, k8 = st.columns(8)
@@ -1419,7 +1447,7 @@ with tab_site:
     k4.metric("PAYLOAD", f"{s_payload_gb:,.1f} GB")
     k5.metric("DL USER THP", f"{s_dl_thp:.2f} Mbps" if pd.notna(s_dl_thp) else "0.00 Mbps")
     k6.metric("DL PRB UTIL", f"{s_dl_prb:.1f}%" if pd.notna(s_dl_prb) else "0.0%")
-    k7.metric("GOOD CQI", f"{s_cqi:.1f}%" if pd.notna(s_cqi) else "0.0%")
+    k7.metric("AVG CQI", f"{s_avg_cqi:.2f}" if pd.notna(s_avg_cqi) else "0.00")
     k8.metric("MAX ACTIVE USER", f"{int(s_max_users):,}" if pd.notna(s_max_users) else "0")
 
     st.markdown("")
@@ -1598,7 +1626,7 @@ with tab_site:
         "DL PRB (%)",
         "DL Thp (Mbps)",
         "Max Active User",
-        "Good CQI (%)",
+        "Avg CQI",
         "Availability (%)",
     ]
 
@@ -1651,7 +1679,13 @@ with tab_site:
 
     rank_period_df = rank_base_df[rank_base_df["P_Label"] == selected_rank_period].copy()
     rank_site_summary = build_site_summary(rank_period_df)
-    bar_text_fmt = "%{text:,.0f}" if shared_rank_metric == "Max Active User" else "%{text:,.1f}"
+
+    if shared_rank_metric == "Max Active User":
+        bar_text_fmt = "%{text:,.0f}"
+    elif shared_rank_metric == "Avg CQI":
+        bar_text_fmt = "%{text:,.2f}"
+    else:
+        bar_text_fmt = "%{text:,.1f}"
 
     rank_left, rank_right = st.columns(2)
 

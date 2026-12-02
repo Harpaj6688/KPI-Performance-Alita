@@ -20,13 +20,18 @@ st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 0.65rem;
-        padding-bottom: 0.45rem;
+        padding-top: 2.75rem;
+        padding-bottom: 0.5rem;
         padding-left: 1.1rem;
         padding-right: 1.1rem;
         max-width: 100%;
     }
-    div[data-testid="stHeader"] { height: 2.0rem; }
+    div[data-testid="stTabs"] button[role="tab"] {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        font-weight: 600;
+        font-size: 0.86rem;
+    }
     div[data-testid="metric-container"] {
         background-color: #F8FAFC;
         border: 1px solid #E2E8F0;
@@ -34,10 +39,10 @@ st.markdown(
         border-radius: 8px;
         box-shadow: 0 1px 2px rgba(0,0,0,0.03);
     }
-    div[data-testid="stMetricValue"] { font-size: 1.30rem; line-height: 1.15; }
-    div[data-testid="stMetricLabel"] { font-size: 0.75rem; font-weight: 600; color: #475569; }
-    div[data-testid="stMetricDelta"] { font-size: 0.70rem; }
-    div[data-testid="stVerticalBlock"] > div { gap: 0.40rem; }
+    div[data-testid="stMetricValue"] { font-size: 1.28rem; line-height: 1.15; }
+    div[data-testid="stMetricLabel"] { font-size: 0.74rem; font-weight: 600; color: #475569; }
+    div[data-testid="stMetricDelta"] { font-size: 0.69rem; }
+    div[data-testid="stVerticalBlock"] > div { gap: 0.38rem; }
 
     /* Compact High-Density HTML Tables for 1-View SLA Monitoring */
     .sla-tbl-wrap {
@@ -184,7 +189,7 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
 # 3. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v8"
+CACHE_VERSION = "v9"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -218,10 +223,21 @@ def load_single_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
     df["Month_Period"] = df["Date_Parsed"].dt.to_period("M")
     df["Month_Label"] = df["Date_Parsed"].dt.strftime("%b %Y")
 
+    w_per = df["Date_Parsed"].dt.to_period("W")
+    df["Week_Period"] = w_per
+    df["Week_Short"] = w_per.dt.start_time.dt.strftime("W%V")
+    df["Week_Label"] = (
+        w_per.dt.start_time.dt.strftime("%Y-W%V (")
+        + w_per.dt.start_time.dt.strftime("%d %b")
+        + "–"
+        + w_per.dt.end_time.dt.strftime("%d %b)")
+    )
+
     text_cols = {
         "Local Date", "Site ID", "Site ID Opsel", "Site Name",
         "Transmission Type", "Satellite/MW Brand", "Provinsi", "Kab/Kota",
-        "Status", "Status Kahar", "Date_Parsed", "Year", "Month_Period", "Month_Label",
+        "Status", "Status Kahar", "Date_Parsed", "Year",
+        "Month_Period", "Month_Label", "Week_Period", "Week_Short", "Week_Label",
     }
     for col in df.columns:
         if col not in text_cols:
@@ -355,7 +371,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
     return summary
 
 
-def format_mom_delta(curr_val: int, prev_val: int, prev_label: str):
+def format_period_delta(curr_val: int, prev_val: int, prev_label: str):
     diff = curr_val - prev_val
     if diff == 0:
         return f"0 vs {prev_label} ({prev_val} site)", "off"
@@ -404,7 +420,7 @@ def render_history_down_html(df_rows: pd.DataFrame, height_px: int = 212) -> str
     if df_rows.empty:
         return (
             f"<div class='sla-tbl-wrap' style='height:{height_px}px;display:flex;align-items:center;"
-            f"justify-content:center;color:#64748B;font-size:11px;'>Tidak ada site mengalami down pada bulan ini</div>"
+            f"justify-content:center;color:#64748B;font-size:11px;'>Tidak ada site mengalami down pada periode ini</div>"
         )
     rows_html = []
     for _, r in df_rows.iterrows():
@@ -440,14 +456,14 @@ def render_history_down_html(df_rows: pd.DataFrame, height_px: int = 212) -> str
 site_summary = build_site_summary(filtered_df)
 
 # ---------------------------------------------------------
-# 6. MAIN NAVIGATION TABS (3 TABS)
+# 6. MAIN NAVIGATION TABS (3 TABS — VISIBLE AT TOP)
 # ---------------------------------------------------------
 tab_prov, tab_exec, tab_site = st.tabs(
     ["🗺️ Dashboard Provinsi & SLA", "📊 Executive Overview", "📡 Site-Level KPI Monitor"]
 )
 
 # =========================================================
-# TAB 1: DASHBOARD PROVINSI & SLA (1-VIEW PRECISION LAYOUT)
+# TAB 1: DASHBOARD PROVINSI & SLA (MONTHLY & MULTI-WEEKLY)
 # =========================================================
 with tab_prov:
     avail_months_sorted = (
@@ -458,26 +474,98 @@ with tab_prov:
     )
     month_list_desc = avail_months_sorted["Month_Label"].tolist()
 
+    avail_weeks_sorted = (
+        filtered_df[["Week_Period", "Week_Label", "Week_Short"]]
+        .dropna()
+        .drop_duplicates()
+        .sort_values("Week_Period", ascending=False)
+    )
+    week_list_desc = avail_weeks_sorted["Week_Label"].tolist()
+
     min_d_prov = filtered_df["Date_Parsed"].min().date()
     max_d_prov = filtered_df["Date_Parsed"].max().date()
 
-    # Row 1: Compact Title + Filter Bar
-    hdr_col, p_ctrl1, p_ctrl2, p_ctrl3 = st.columns([1.55, 0.95, 1.15, 0.85])
+    # Row 1: Compact Title + Period Mode (Monthly/Weekly) + Controls
+    hdr_col, p_mode_col, p_ctrl1, p_ctrl2, p_ctrl3 = st.columns([1.35, 0.72, 1.15, 1.00, 0.78])
     with hdr_col:
         st.markdown(
             f"<div style='padding-top:2px;'>"
-            f"<span style='font-size:1.22rem;font-weight:700;color:#0F172A;'>📡 MONITORING SLA PAKET 6</span><br>"
-            f"<span style='font-size:0.74rem;color:#64748B;'>Data: <b>{min_dt} – {max_dt}</b> | Aktif: <b>{filtered_df['Site ID'].nunique()} Site</b> | PT Alita Praya Mitra</span>"
+            f"<span style='font-size:1.18rem;font-weight:700;color:#0F172A;'>📡 MONITORING SLA PAKET 6</span><br>"
+            f"<span style='font-size:0.73rem;color:#64748B;'>Data: <b>{min_dt} – {max_dt}</b> | Aktif: <b>{filtered_df['Site ID'].nunique()} Site</b> | PT Alita Praya Mitra</span>"
             f"</div>",
             unsafe_allow_html=True,
         )
-    with p_ctrl1:
-        focus_month = st.selectbox(
-            "📅 Bulan Fokus:",
-            month_list_desc,
-            index=0,
-            key="prov_focus_month",
+    with p_mode_col:
+        period_mode = st.radio(
+            "⏱️ Periode:",
+            ["Monthly", "Weekly"],
+            horizontal=True,
+            key="prov_period_mode",
         )
+
+    if period_mode == "Monthly":
+        with p_ctrl1:
+            focus_month = st.selectbox(
+                "📅 Bulan Fokus:",
+                month_list_desc,
+                index=0,
+                key="prov_focus_month",
+            )
+        focus_df = filtered_df[filtered_df["Month_Label"] == focus_month].copy()
+        focus_badge_label = focus_month
+        file_tag = focus_month.replace(" ", "_")
+
+        curr_idx = month_list_desc.index(focus_month)
+        prev_month_label = month_list_desc[curr_idx + 1] if curr_idx + 1 < len(month_list_desc) else None
+        if prev_month_label:
+            prev_df = filtered_df[filtered_df["Month_Label"] == prev_month_label].copy()
+            prev_compare_label = prev_month_label
+        else:
+            prev_df = pd.DataFrame()
+            prev_compare_label = None
+    else:
+        with p_ctrl1:
+            selected_weeks = st.multiselect(
+                "📅 Pilih Week (Multi-Select):",
+                week_list_desc,
+                default=[week_list_desc[0]] if week_list_desc else [],
+                key="prov_focus_weeks",
+            )
+        if not selected_weeks:
+            st.info("Pilih minimal 1 minggu pada dropdown **Pilih Week (Multi-Select)** di atas.")
+            st.stop()
+
+        focus_df = filtered_df[filtered_df["Week_Label"].isin(selected_weeks)].copy()
+        selected_week_periods = sorted(
+            avail_weeks_sorted[avail_weeks_sorted["Week_Label"].isin(selected_weeks)]["Week_Period"].tolist()
+        )
+        short_names = [str(wp.start_time.strftime("W%V")) for wp in selected_week_periods]
+        if len(short_names) == 1:
+            focus_badge_label = selected_weeks[0]
+        elif len(short_names) <= 3:
+            focus_badge_label = ", ".join(short_names)
+        else:
+            focus_badge_label = f"{len(short_names)} Weeks ({short_names[0]}..{short_names[-1]})"
+        file_tag = "_".join(short_names)
+
+        # Compare against the immediately preceding N weeks block
+        all_weeks_asc = avail_weeks_sorted.sort_values("Week_Period", ascending=True)["Week_Period"].tolist()
+        earliest_wp = selected_week_periods[0]
+        n_sel = len(selected_week_periods)
+        if earliest_wp in all_weeks_asc:
+            e_idx = all_weeks_asc.index(earliest_wp)
+            prev_wps = all_weeks_asc[max(0, e_idx - n_sel):e_idx]
+        else:
+            prev_wps = []
+
+        if prev_wps:
+            prev_df = filtered_df[filtered_df["Week_Period"].isin(prev_wps)].copy()
+            prev_shorts = [str(wp.start_time.strftime("W%V")) for wp in prev_wps]
+            prev_compare_label = prev_shorts[0] if len(prev_shorts) == 1 else f"{len(prev_shorts)} wk prev"
+        else:
+            prev_df = pd.DataFrame()
+            prev_compare_label = None
+
     with p_ctrl2:
         trend_date_range = st.date_input(
             "📈 Rentang Tren Harian:",
@@ -494,19 +582,14 @@ with tab_prov:
             key="prov_map_level",
         )
 
-    focus_df = filtered_df[filtered_df["Month_Label"] == focus_month].copy()
     focus_site_sum = build_site_summary(focus_df)
-
-    curr_idx = month_list_desc.index(focus_month)
-    prev_month_label = month_list_desc[curr_idx + 1] if curr_idx + 1 < len(month_list_desc) else None
 
     sitedown_curr = int((focus_site_sum["Availability (%)"] == 0).sum())
     avail_breach_curr = int((focus_site_sum["Availability (%)"] < sla_threshold).sum())
     access_breach_curr = int((focus_site_sum["Accessibility (%)"] < sla_threshold).sum())
     retain_breach_curr = int((focus_site_sum["Retainability (%)"] < sla_threshold).sum())
 
-    if prev_month_label:
-        prev_df = filtered_df[filtered_df["Month_Label"] == prev_month_label]
+    if prev_compare_label and not prev_df.empty:
         prev_site_sum = build_site_summary(prev_df)
 
         sitedown_prev = int((prev_site_sum["Availability (%)"] == 0).sum())
@@ -514,12 +597,12 @@ with tab_prov:
         access_breach_prev = int((prev_site_sum["Accessibility (%)"] < sla_threshold).sum())
         retain_breach_prev = int((prev_site_sum["Retainability (%)"] < sla_threshold).sum())
 
-        down_delta_str, down_delta_col = format_mom_delta(sitedown_curr, sitedown_prev, prev_month_label)
-        avail_delta_str, avail_delta_col = format_mom_delta(avail_breach_curr, avail_breach_prev, prev_month_label)
-        access_delta_str, access_delta_col = format_mom_delta(access_breach_curr, access_breach_prev, prev_month_label)
-        retain_delta_str, retain_delta_col = format_mom_delta(retain_breach_curr, retain_breach_prev, prev_month_label)
+        down_delta_str, down_delta_col = format_period_delta(sitedown_curr, sitedown_prev, prev_compare_label)
+        avail_delta_str, avail_delta_col = format_period_delta(avail_breach_curr, avail_breach_prev, prev_compare_label)
+        access_delta_str, access_delta_col = format_period_delta(access_breach_curr, access_breach_prev, prev_compare_label)
+        retain_delta_str, retain_delta_col = format_period_delta(retain_breach_curr, retain_breach_prev, prev_compare_label)
     else:
-        down_delta_str, down_delta_col = "Bulan awal periode", "off"
+        down_delta_str, down_delta_col = "Periode awal data", "off"
         avail_delta_str, avail_delta_col = f"dari {len(focus_site_sum)} site aktif", "off"
         access_delta_str, access_delta_col = f"dari {len(focus_site_sum)} site aktif", "off"
         retain_delta_str, retain_delta_col = f"dari {len(focus_site_sum)} site aktif", "off"
@@ -528,71 +611,82 @@ with tab_prov:
     sc1, sc2, sc3, sc4 = st.columns(4)
     with sc1:
         st.metric(
-            label=f"🔴 Sitedown (Full Month) — {focus_month}",
+            label=f"🔴 Sitedown (Full Period) — {focus_badge_label}",
             value=f"{sitedown_curr} Site",
             delta=down_delta_str,
             delta_color=down_delta_col,
         )
     with sc2:
         st.metric(
-            label=f"⚠️ SLA Availability < {sla_threshold:.0f}% — {focus_month}",
+            label=f"⚠️ SLA Availability < {sla_threshold:.0f}% — {focus_badge_label}",
             value=f"{avail_breach_curr} Site",
             delta=avail_delta_str,
             delta_color=avail_delta_col,
         )
     with sc3:
         st.metric(
-            label=f"📶 SLA Accessibility < {sla_threshold:.0f}% — {focus_month}",
+            label=f"📶 SLA Accessibility < {sla_threshold:.0f}% — {focus_badge_label}",
             value=f"{access_breach_curr} Site",
             delta=access_delta_str,
             delta_color=access_delta_col,
         )
     with sc4:
         st.metric(
-            label=f"🔗 SLA Retainability < {sla_threshold:.0f}% — {focus_month}",
+            label=f"🔗 SLA Retainability < {sla_threshold:.0f}% — {focus_badge_label}",
             value=f"{retain_breach_curr} Site",
             delta=retain_delta_str,
             delta_color=retain_delta_col,
         )
 
-    # Row 3: Symmetric 3-Column Core Body (Exact Pixel Height Alignment Across All 3 Columns)
+    # Row 3: Symmetric 3-Column Core Body
     col_p_left, col_p_mid, col_p_right = st.columns([1.05, 1.15, 1.30])
 
-    # LEFT COLUMN: Availability All Month (190px) + History Site Down (212px)
+    # LEFT COLUMN: Availability Bar (All Month / All Week) + History Site Down
     with col_p_left:
         with st.container(border=True):
-            st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — All Month</div>", unsafe_allow_html=True)
-            m_bar = (
-                filtered_df.groupby(["Month_Period", "Month_Label"], as_index=False)
-                .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
-                .sort_values("Month_Period")
-            )
-            m_bar["Avail (%)"] = pd.to_numeric(
-                m_bar["Num"] / m_bar["Den"].replace(0, nan_val) * 100, errors="coerce"
-            ).round(2)
-            m_bar["Short_Month"] = m_bar["Month_Period"].dt.strftime("%b")
+            if period_mode == "Monthly":
+                st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — All Month</div>", unsafe_allow_html=True)
+                p_bar = (
+                    filtered_df.groupby(["Month_Period", "Month_Label"], as_index=False)
+                    .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
+                    .sort_values("Month_Period")
+                )
+                p_bar["X_Lbl"] = p_bar["Month_Period"].dt.strftime("%b")
+            else:
+                st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — All Week</div>", unsafe_allow_html=True)
+                p_bar = (
+                    filtered_df.groupby(["Week_Period", "Week_Short"], as_index=False)
+                    .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
+                    .sort_values("Week_Period")
+                )
+                p_bar["X_Lbl"] = p_bar["Week_Short"]
 
-            fig_all_m = px.bar(
-                m_bar,
-                x="Short_Month",
+            p_bar["Avail (%)"] = pd.to_numeric(
+                p_bar["Num"] / p_bar["Den"].replace(0, nan_val) * 100, errors="coerce"
+            ).round(2)
+
+            fig_all_p = px.bar(
+                p_bar,
+                x="X_Lbl",
                 y="Avail (%)",
-                text="Avail (%)",
+                text="Avail (%)" if len(p_bar) <= 16 else None,
                 color_discrete_sequence=["#4E79A7"],
             )
-            fig_all_m.update_traces(texttemplate="%{text:.2f}", textposition="outside", textfont_size=8)
-            fig_all_m.add_hline(y=sla_threshold, line_dash="dash", line_color="#E15759", line_width=1.1)
-            fig_all_m.update_layout(
+            if len(p_bar) <= 16:
+                fig_all_p.update_traces(texttemplate="%{text:.2f}", textposition="outside", textfont_size=8)
+            fig_all_p.add_hline(y=sla_threshold, line_dash="dash", line_color="#E15759", line_width=1.1)
+            fig_all_p.update_layout(
                 height=190,
                 margin=dict(l=5, r=5, t=12, b=5),
-                xaxis=dict(title="", tickfont=dict(size=9)),
+                xaxis=dict(title="", tickfont=dict(size=8.5), tickangle=-45 if len(p_bar) > 14 else 0),
                 yaxis=dict(
                     title="",
                     tickfont=dict(size=9),
-                    range=[max(85, m_bar["Avail (%)"].min() - 1.5), 100.8],
+                    range=[max(85, p_bar["Avail (%)"].min() - 1.5), 100.8],
                 ),
                 plot_bgcolor="white",
             )
-            st.plotly_chart(fig_all_m, use_container_width=True)
+            st.plotly_chart(fig_all_p, use_container_width=True)
 
         with st.container(border=True):
             hist_down_sites = focus_site_sum[focus_site_sum["Down_Days"] > 0].sort_values(
@@ -602,25 +696,25 @@ with tab_prov:
             hd_c1, hd_c2 = st.columns([3.5, 1])
             with hd_c1:
                 st.markdown(
-                    f"<div style='font-size:0.82rem;font-weight:700;padding-top:3px;'>📜 History Site Down — {focus_month} ({len(hist_down_sites)} Site)</div>",
+                    f"<div style='font-size:0.82rem;font-weight:700;padding-top:3px;'>📜 History Site Down — {focus_badge_label} ({len(hist_down_sites)} Site)</div>",
                     unsafe_allow_html=True,
                 )
             with hd_c2:
                 st.download_button(
                     "CSV",
                     data=hist_down_sites[["Provinsi", "Site ID", "Site Name", "Down_Days", "Availability (%)"]].to_csv(index=False).encode("utf-8"),
-                    file_name=f"history_sitedown_{focus_month.replace(' ', '_')}.csv",
+                    file_name=f"history_sitedown_{file_tag}.csv",
                     mime="text/csv",
                     key="dl_tab1_hist_sitedown",
                 )
 
             st.markdown(render_history_down_html(hist_down_sites, height_px=212), unsafe_allow_html=True)
 
-    # CENTER COLUMN: Map (285px) + Availability Ranking Provinsi (118px)
+    # CENTER COLUMN: Map (284px) + Availability Ranking Provinsi (118px)
     with col_p_mid:
         with st.container(border=True):
             st.markdown(
-                f"<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>🗺️ Availability {map_granularity} — {focus_month}</div>",
+                f"<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>🗺️ Availability {map_granularity} — {focus_badge_label}</div>",
                 unsafe_allow_html=True,
             )
 
@@ -729,10 +823,9 @@ with tab_prov:
             )
             st.plotly_chart(fig_map, use_container_width=True)
 
-        # Availability Ranking Provinsi directly below Map (Precision Aligned)
         with st.container(border=True):
             st.markdown(
-                f"<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>🏆 Availability Ranking Provinsi — {focus_month}</div>",
+                f"<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>🏆 Availability Ranking Provinsi — {focus_badge_label}</div>",
                 unsafe_allow_html=True,
             )
             prov_rank = (
@@ -774,7 +867,7 @@ with tab_prov:
             )
             st.plotly_chart(fig_prank, use_container_width=True)
 
-    # RIGHT COLUMN: Full-Height Worst Availability (< 95% SLA) Showing ~18-20 Rows in Compact Font
+    # RIGHT COLUMN: Full-Height Worst Availability (< 95% SLA)
     with col_p_right:
         with st.container(border=True):
             worst_avail_tab1 = focus_site_sum[focus_site_sum["Availability (%)"] < sla_threshold].sort_values(
@@ -783,20 +876,20 @@ with tab_prov:
             wa_h1, wa_h2 = st.columns([3.6, 1])
             with wa_h1:
                 st.markdown(
-                    f"<div style='font-size:0.82rem;font-weight:700;padding-top:3px;'>🚨 Worst Availability — {focus_month} (< {sla_threshold:.0f}% SLA: {len(worst_avail_tab1)} Site)</div>",
+                    f"<div style='font-size:0.82rem;font-weight:700;padding-top:3px;'>🚨 Worst Availability — {focus_badge_label} (< {sla_threshold:.0f}% SLA: {len(worst_avail_tab1)} Site)</div>",
                     unsafe_allow_html=True,
                 )
             with wa_h2:
                 st.download_button(
                     "CSV",
                     data=worst_avail_tab1.to_csv(index=False).encode("utf-8"),
-                    file_name=f"worst_availability_{focus_month.replace(' ', '_')}.csv",
+                    file_name=f"worst_availability_{file_tag}.csv",
                     mime="text/csv",
                     key="dl_tab1_worst_avail",
                 )
             st.markdown(render_worst_avail_html(worst_avail_tab1, height_px=448), unsafe_allow_html=True)
 
-    # Row 4: Synchronized & Aligned Bottom Trend Charts (Identical Y-Axis Scale & Margins)
+    # Row 4: Synchronized & Aligned Bottom Trend Charts
     if isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 2:
         t_start, t_end = trend_date_range[0], trend_date_range[1]
     elif isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 1:
@@ -827,7 +920,6 @@ with tab_prov:
         alita_daily["Num"] / alita_daily["Den"].replace(0, nan_val) * 100, errors="coerce"
     ).round(3)
 
-    # Shared Y-axis range so both charts align identically
     min_prov_v = float(prov_daily["Avail (%)"].min()) if not prov_daily.empty else 90.0
     min_alita_v = float(alita_daily["Avail (%)"].min()) if not alita_daily.empty else 90.0
     shared_y_min = max(80.0, min(sla_threshold - 1.5, min_prov_v - 0.8, min_alita_v - 0.8))

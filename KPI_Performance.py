@@ -323,7 +323,6 @@ with tab_prov:
             key="prov_map_level",
         )
 
-    # Current focus month dataframe & previous month comparison
     focus_df = filtered_df[filtered_df["Month_Label"] == focus_month].copy()
     focus_site_sum = build_site_summary(focus_df)
 
@@ -347,7 +346,7 @@ with tab_prov:
         down_delta_str = "Bulan awal periode"
         sla_delta_str = f"dari {len(focus_site_sum)} site aktif"
 
-    # --- TOP / MIDDLE 3-COLUMN LAYOUT (LEFT: KPI + ALL MONTH, CENTER: MAP, RIGHT: RANK + TABLES) ---
+    # --- TOP / MIDDLE 3-COLUMN LAYOUT ---
     col_p_left, col_p_mid, col_p_right = st.columns([1.15, 1.35, 1.2])
 
     # LEFT COLUMN: 2 Scoreboards + Availability All Month Bar Chart
@@ -401,7 +400,7 @@ with tab_prov:
             )
             st.plotly_chart(fig_all_m, use_container_width=True)
 
-    # CENTER COLUMN: INTERACTIVE MAP WITH GOOD / WARNING LEGEND
+    # CENTER COLUMN: INTERACTIVE MAP WITH GOOD / WARNING LEGEND (PLOTLY 5 & 6 COMPATIBLE)
     with col_p_mid:
         with st.container(border=True):
             st.markdown(f"**🗺️ Availability {map_granularity} — {focus_month}**")
@@ -422,11 +421,11 @@ with tab_prov:
                 map_df["lon"] = map_df["Provinsi"].map(lambda p: PROV_COORDS.get(p, (0.0, 114.0))[1])
                 map_df["Region_Label"] = (
                     map_df["Provinsi"]
-                    + "<br>"
+                    + " ("
                     + map_df["Total_Site"].astype(str)
                     + " Site | "
                     + map_df["Availability (%)"].astype(str)
-                    + "%"
+                    + "%)"
                 )
                 hover_name_col = "Provinsi"
                 marker_size_max = 42
@@ -462,8 +461,8 @@ with tab_prov:
                 f"Availability Warning (< {sla_threshold:.0f}%)": "#E15759",
             }
 
-            fig_map = px.scatter_mapbox(
-                map_df,
+            map_kwargs = dict(
+                data_frame=map_df,
                 lat="lat",
                 lon="lon",
                 size="Total_Site",
@@ -482,13 +481,18 @@ with tab_prov:
                 zoom=4.6,
                 center={"lat": 0.4, "lon": 113.8},
             )
+
+            if hasattr(px, "scatter_map"):
+                fig_map = px.scatter_map(**map_kwargs, map_style="carto-positron")
+            else:
+                fig_map = px.scatter_mapbox(**map_kwargs, mapbox_style="carto-positron")
+
             if show_text_labels:
                 fig_map.update_traces(
                     textposition="top center",
                     textfont=dict(size=10, color="#1E293B"),
                 )
             fig_map.update_layout(
-                mapbox_style="carto-positron",
                 height=415,
                 margin=dict(l=0, r=0, t=5, b=0),
                 legend=dict(

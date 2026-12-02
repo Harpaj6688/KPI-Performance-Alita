@@ -162,20 +162,14 @@ def get_alita_logo_html() -> str:
                 b64 = base64.b64encode(f.read()).decode("utf-8")
             return f"<img src='data:image/png;base64,{b64}' style='height:44px;object-fit:contain;' alt='PT Alita Praya Mitra'/>"
 
-    # Exact geometric vector recreation of the official 'alita' logo
     return """
     <div style="display:flex;flex-direction:column;align-items:flex-start;">
         <svg width="132" height="40" viewBox="0 0 264 80" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <!-- 'a' -->
             <path d="M12 26H46C55.9 26 62 31.8 62 41.5V76H24C12.5 76 6 70.2 6 60.5C6 51.2 12.8 45.8 24.5 45.8H48V42C48 37.8 45.2 35.8 40 35.8H12V26ZM48 54.5H26.5C21.2 54.5 18.8 56.6 18.8 60.4C18.8 64.2 21.4 66.2 26.8 66.2H48V54.5Z" fill="#58595B"/>
-            <!-- 'l' -->
             <rect x="75" y="4" width="14" height="72" fill="#58595B"/>
-            <!-- 'i' orange triangle dot + angled stem -->
             <polygon points="103,4 119,4 119,20" fill="#F37021"/>
             <polygon points="105,36 119,23 119,76 105,76" fill="#58595B"/>
-            <!-- 't' -->
             <path d="M142 11H156V26H172V36H156V59.5C156 64.2 158.4 66 163.5 66H172V76H160.5C148.2 76 142 70.4 142 58.8V36H131V26H142V11Z" fill="#58595B"/>
-            <!-- 'a' -->
             <path d="M188 26H222C231.9 26 238 31.8 238 41.5V76H200C188.5 76 182 70.2 182 60.5C182 51.2 188.8 45.8 200.5 45.8H224V42C224 37.8 221.2 35.8 216 35.8H188V26ZM224 54.5H202.5C197.2 54.5 194.8 56.6 194.8 60.4C194.8 64.2 197.4 66.2 202.8 66.2H224V54.5Z" fill="#58595B"/>
         </svg>
     </div>
@@ -189,25 +183,17 @@ def get_bakti_logo_html() -> str:
                 b64 = base64.b64encode(f.read()).decode("utf-8")
             return f"<img src='data:image/png;base64,{b64}' style='height:48px;object-fit:contain;' alt='BAKTI Komdigi'/>"
 
-    # Exact vector recreation of the official 'BAKTI KOMDIGI' logo
     return """
     <div style="display:flex;align-items:center;">
         <svg width="138" height="48" viewBox="0 0 276 96" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <!-- Signal arcs above 'A' -->
             <path d="M98 28A14 14 0 0 1 112 14" stroke="#1B3281" stroke-width="4.2" fill="none"/>
             <path d="M76 28A22 22 0 0 1 120 28" stroke="#C82027" stroke-width="4.2" fill="none"/>
             <path d="M98 6A28 28 0 0 1 126 28" stroke="#1B3281" stroke-width="4.2" fill="none"/>
-            <!-- 'B' -->
             <path d="M18 28H46C55.5 28 61 32.5 61 39.5C61 44.2 58.2 47.4 53.5 48.8C59.2 50.2 62.5 54 62.5 59.5C62.5 67.2 56.2 72 46.2 72H18V28ZM31 45H43.5C47.5 45 49.8 43.3 49.8 40.3C49.8 37.3 47.5 35.8 43.5 35.8H31V45ZM31 63.8H44.5C48.8 63.8 51.2 62 51.2 58.8C51.2 55.6 48.6 53.8 44.2 53.8H31V63.8Z" fill="#1B3281"/>
-            <!-- Red Chevron 'A' -->
             <polygon points="98,27 123,72 110,72 98,49 86,72 73,72" fill="#C82027"/>
-            <!-- 'K' -->
             <polygon points="134,28 147,28 147,47 167,28 182,28 160,48 184,72 168,72 147,51 147,72 134,72" fill="#1B3281"/>
-            <!-- 'T' -->
             <polygon points="184,28 228,28 228,37.5 212.5,37.5 212.5,72 199.5,72 199.5,37.5 184,37.5" fill="#1B3281"/>
-            <!-- 'I' -->
             <rect x="238" y="28" width="13" height="44" fill="#1B3281"/>
-            <!-- 'KOMDIGI' -->
             <text x="135" y="92" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="22.5" font-weight="500" letter-spacing="5.5" fill="#1B3281">KOMDIGI</text>
         </svg>
     </div>
@@ -301,7 +287,7 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v11"
+CACHE_VERSION = "v12"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -407,7 +393,6 @@ selected_kahar = st.sidebar.multiselect("Status Kahar", kahar_list, default=kaha
 
 st.sidebar.divider()
 sla_threshold = st.sidebar.slider("Baseline / Target SLA (%)", 90.0, 99.5, 95.0, 0.5)
-prb_threshold = st.sidebar.slider("Threshold High PRB Util (%)", 50.0, 95.0, 70.0, 5.0)
 
 filtered_df = df_year[
     (df_year["Month_Label"].isin(selected_months))
@@ -563,13 +548,20 @@ def render_history_down_html(df_rows: pd.DataFrame, height_px: int = 212) -> str
     )
 
 
-site_summary = build_site_summary(filtered_df)
+# Lightweight site metadata lookup (no heavy full-year KPI aggregation needed)
+site_meta_df = (
+    filtered_df[
+        ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"]
+    ]
+    .drop_duplicates(subset=["Site ID"])
+    .copy()
+)
 
 # ---------------------------------------------------------
-# 7. MAIN NAVIGATION TABS (3 TABS — VISIBLE AT TOP)
+# 7. MAIN NAVIGATION TABS (2 STREAMLINED TABS)
 # ---------------------------------------------------------
-tab_prov, tab_exec, tab_site = st.tabs(
-    ["🗺️ Dashboard Provinsi & SLA", "📊 Executive Overview", "📡 Site-Level KPI Monitor"]
+tab_prov, tab_site = st.tabs(
+    ["🗺️ Dashboard Provinsi & SLA", "📡 Site-Level KPI Monitor"]
 )
 
 # =========================================================
@@ -1133,139 +1125,7 @@ with tab_prov:
 
 
 # =========================================================
-# TAB 2: EXECUTIVE OVERVIEW
-# =========================================================
-with tab_exec:
-    total_avail_num = filtered_df["Availability Num"].sum()
-    total_avail_den = filtered_df["Availability Denum"].sum()
-    weighted_avail = (total_avail_num / total_avail_den * 100) if total_avail_den > 0 else 0.0
-
-    rrc_sr = filtered_df["RRC Setup SR Num"].sum() / max(filtered_df["RRC Setup SR Denum"].sum(), 1)
-    erab_sr = filtered_df["ERAB Setup SR Num"].sum() / max(filtered_df["ERAB Setup SR Denum"].sum(), 1)
-    s1_sr = filtered_df["S1 Signaling SR Num"].sum() / max(filtered_df["S1 Signaling SR Denum"].sum(), 1)
-    weighted_access = (rrc_sr * erab_sr * s1_sr) * 100
-
-    ret_num = filtered_df["Retainability Num"].sum()
-    ret_den = filtered_df["Retainability Denum"].sum()
-    weighted_retain = (ret_num / ret_den * 100) if ret_den > 0 else 0.0
-
-    total_payload_tb = filtered_df["Traffic/Payload (MB)"].sum() / (1024 * 1024)
-    below_sla_count = int((site_summary["Availability (%)"] < sla_threshold).sum())
-
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("🟢 Weighted Availability", f"{weighted_avail:.2f}%", f"{weighted_avail - sla_threshold:+.2f}% vs SLA")
-    c2.metric("📶 Weighted Accessibility", f"{weighted_access:.2f}%")
-    c3.metric("🔗 Weighted Retainability", f"{weighted_retain:.2f}%")
-    c4.metric("📦 Total Payload", f"{total_payload_tb:,.2f} TB")
-    c5.metric(f"⚠️ Site < {sla_threshold:.0f}% SLA", f"{below_sla_count} Site", f"dari {len(site_summary)} site", delta_color="inverse")
-
-    st.divider()
-
-    col_left, col_right = st.columns([1.4, 1])
-
-    with col_left:
-        st.subheader("📈 Tren Weighted Availability Bulanan")
-        monthly_trend = (
-            filtered_df.groupby(["Month_Period", "Month_Label"], as_index=False)
-            .agg(Num=("Availability Num", "sum"), Denum=("Availability Denum", "sum"))
-            .sort_values("Month_Period")
-        )
-        monthly_trend["Weighted Availability (%)"] = (
-            monthly_trend["Num"] / monthly_trend["Denum"].replace(0, nan_val) * 100
-        ).round(2)
-
-        fig_trend = go.Figure()
-        fig_trend.add_trace(
-            go.Scatter(
-                x=monthly_trend["Month_Label"],
-                y=monthly_trend["Weighted Availability (%)"],
-                mode="lines+markers+text",
-                text=monthly_trend["Weighted Availability (%)"].apply(lambda v: f"{v:.2f}%" if pd.notna(v) else ""),
-                textposition="top center",
-                line=dict(color="#4E79A7", width=3),
-                marker=dict(size=8, color="#4E79A7"),
-                name="Weighted Availability",
-            )
-        )
-        fig_trend.add_hline(
-            y=sla_threshold,
-            line_dash="dash",
-            line_color="#E15759",
-            annotation_text=f"Target SLA ({sla_threshold:.1f}%)",
-            annotation_position="bottom right",
-        )
-        fig_trend.update_layout(
-            height=360,
-            margin=dict(l=20, r=20, t=20, b=20),
-            yaxis=dict(range=[max(80, monthly_trend["Weighted Availability (%)"].min() - 2), 100.5], title="Availability (%)"),
-            xaxis=dict(title=""),
-            plot_bgcolor="white",
-        )
-        st.plotly_chart(fig_trend, use_container_width=True)
-
-    with col_right:
-        st.subheader("🗺️ Sebaran Site & Availability per Wilayah")
-        reg_summary = (
-            filtered_df.groupby(["Provinsi", "Kab/Kota"], as_index=False)
-            .agg(
-                Total_Site=("Site ID", "nunique"),
-                Num=("Availability Num", "sum"),
-                Denum=("Availability Denum", "sum"),
-            )
-        )
-        reg_summary["Weighted Availability (%)"] = (
-            reg_summary["Num"] / reg_summary["Denum"].replace(0, nan_val) * 100
-        ).round(2)
-
-        fig_tree = px.treemap(
-            reg_summary,
-            path=["Provinsi", "Kab/Kota"],
-            values="Total_Site",
-            color="Weighted Availability (%)",
-            color_continuous_scale=["#E15759", "#F1CE63", "#59A14F"],
-            range_color=[90, 100],
-            hover_data={"Total_Site": True, "Weighted Availability (%)": ":.2f"},
-        )
-        fig_tree.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10))
-        st.plotly_chart(fig_tree, use_container_width=True)
-
-    st.divider()
-    st.subheader("📋 Rekapitulasi Seluruh Site")
-    search_exec = st.text_input("🔍 Cari Site ID / Site ID Opsel / Nama Site:", "", key="search_exec")
-    exec_table = site_summary.sort_values("Availability (%)", ascending=True).copy()
-    if search_exec:
-        q = search_exec.strip().lower()
-        exec_table = exec_table[
-            exec_table["Site ID"].str.lower().str.contains(q, na=False)
-            | exec_table["Site ID Opsel"].str.lower().str.contains(q, na=False)
-            | exec_table["Site Name"].str.lower().str.contains(q, na=False)
-        ]
-
-    st.dataframe(
-        exec_table[
-            [
-                "Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota",
-                "Status", "Satellite/MW Brand", "Availability (%)",
-                "Accessibility (%)", "Retainability (%)", "Payload (GB)",
-                "DL Thp (Mbps)", "DL PRB (%)", "Good CQI (%)",
-            ]
-        ],
-        use_container_width=True,
-        height=420,
-        hide_index=True,
-        column_config={
-            "Availability (%)": st.column_config.ProgressColumn(
-                "Availability (%)", format="%.2f%%", min_value=0, max_value=100
-            ),
-            "DL PRB (%)": st.column_config.ProgressColumn(
-                "DL PRB (%)", format="%.2f%%", min_value=0, max_value=100
-            ),
-        },
-    )
-
-
-# =========================================================
-# TAB 3: SITE-LEVEL KPI MONITOR (9-GRID KPI + TOP/WORST 10)
+# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + TOP/WORST 10)
 # =========================================================
 with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
@@ -1284,7 +1144,7 @@ with tab_site:
 
     with ctrl2:
         site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
-            (site_summary["Site ID"] + " | " + site_summary["Site ID Opsel"] + " - " + site_summary["Site Name"]).tolist()
+            (site_meta_df["Site ID"] + " | " + site_meta_df["Site ID Opsel"] + " - " + site_meta_df["Site Name"]).tolist()
         )
         selected_site_label = st.selectbox(
             "🎯 Pilih Site ID:",
@@ -1325,7 +1185,7 @@ with tab_site:
         chosen_site_id = selected_site_label.split(" | ")[0].strip()
         site_df = date_filtered_df[date_filtered_df["Site ID"] == chosen_site_id].copy()
         chart_suffix = chosen_site_id
-        meta_row = site_summary[site_summary["Site ID"] == chosen_site_id].iloc[0]
+        meta_row = site_meta_df[site_meta_df["Site ID"] == chosen_site_id].iloc[0]
         scope_title = (
             f"{meta_row['Site ID']} ({meta_row['Site ID Opsel']}) — {meta_row['Site Name']} | "
             f"{meta_row['Kab/Kota']}, {meta_row['Provinsi']} | {meta_row['Satellite/MW Brand']} ({meta_row['Status']})"

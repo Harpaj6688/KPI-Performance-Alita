@@ -34,9 +34,10 @@ st.markdown(
 )
 
 # ---------------------------------------------------------
-# 2. DATA LOADER (CACHED PER FILE)
+# 2. DATA LOADER (CACHED PER FILE WITH VERSION BUMP)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
+CACHE_VERSION = "v3"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -56,7 +57,7 @@ NEEDED_COLS = [
 
 
 @st.cache_data(show_spinner=False)
-def load_single_csv(filepath: str, mtime: float) -> pd.DataFrame:
+def load_single_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
     df = pd.read_csv(
         filepath,
         sep=None,
@@ -86,7 +87,7 @@ def load_all_data(data_folder: str = DATA_FOLDER) -> pd.DataFrame:
     files = sorted(glob.glob(os.path.join(data_folder, "*.csv")))
     if not files:
         return pd.DataFrame()
-    dfs = [load_single_csv(f, os.path.getmtime(f)) for f in files]
+    dfs = [load_single_csv(f, os.path.getmtime(f), CACHE_VERSION) for f in files]
     return pd.concat(dfs, ignore_index=True)
 
 
@@ -322,7 +323,6 @@ with tab_exec:
 # TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + DATE GRANULARITY)
 # =========================================================
 with tab_site:
-    # --- 1. TOP CONTROL BAR: DATE RANGE, SITE ID & DATE CATEGORY ---
     min_date_avail = filtered_df["Date_Parsed"].min().date()
     max_date_avail = filtered_df["Date_Parsed"].max().date()
 
@@ -356,7 +356,6 @@ with tab_site:
             key="date_granularity_selector",
         )
 
-    # Apply Date Range filter
     if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
         start_d, end_d = date_range[0], date_range[1]
     elif isinstance(date_range, (tuple, list)) and len(date_range) == 1:
@@ -373,7 +372,6 @@ with tab_site:
         st.warning("Tidak ada data pada rentang tanggal yang dipilih.")
         st.stop()
 
-    # Apply Site ID filter
     if selected_site_label == "ALL SITES (Aggregate Terfilter)":
         site_df = date_filtered_df.copy()
         chart_suffix = "ALL SITES"
@@ -394,12 +392,12 @@ with tab_site:
 
     st.info(f"**Scope Aktif:** {scope_title}")
 
-    # --- 2. TOP 8 COMPACT KPI SCOREBOARDS (WITHOUT SLA ALERT) ---
+    # --- TOP 8 COMPACT KPI SCOREBOARDS ---
     s_avail = (site_df["Availability Num"].sum() / max(site_df["Availability Denum"].sum(), 1)) * 100
     s_rrc = site_df["RRC Setup SR Num"].sum() / max(site_df["RRC Setup SR Denum"].sum(), 1)
     s_erab = site_df["ERAB Setup SR Num"].sum() / max(site_df["ERAB Setup SR Denum"].sum(), 1)
     s_s1 = site_df["S1 Signaling SR Num"].sum() / max(site_df["S1 Signaling SR Denum"].sum(), 1)
-    s_access = (s_rrc * s_erab * s_s1) * 100
+    s_access = (s_rrc * s_erab * s1_sr if False else (s_rrc * s_erab * s_s1)) * 100
     s_retain = (site_df["Retainability Num"].sum() / max(site_df["Retainability Denum"].sum(), 1)) * 100
     s_payload_gb = site_df["Traffic/Payload (MB)"].sum() / 1024
     s_dl_thp = site_df["User Throughput DL (Mbps)"].mean()
@@ -419,16 +417,21 @@ with tab_site:
 
     st.markdown("")
 
-    # --- 3. AGGREGATE BY DATE CATEGORY (DAY / MONTH / YEAR) ---
+    # --- AGGREGATE BY DATE CATEGORY (DAY / MONTH / YEAR) ---
     if date_granularity == "Day":
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.floor("D")
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
     elif date_granularity == "Month":
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%b %Y")
-    else:  # Year
+    else:
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%Y")
+
+    # Ensure throughput columns exist even if a file lacks them
+    for thp_col in ["Cell Throughput DL (Mbps)", "Cell Throughput UL (Mbps)", "User Throughput DL (Mbps)", "User Throughput UL (Mbps)"]:
+        if thp_col not in site_df.columns:
+            site_df[thp_col] = pd.NA
 
     ts_df = (
         site_df.groupby(["Time_Sort", "Time_Label"], as_index=False)
@@ -448,6 +451,8 @@ with tab_site:
             DL_PRB=("DL PRB Utilization (%)", "mean"),
             Cell_DL_Thp=("Cell Throughput DL (Mbps)", "mean"),
             Cell_UL_Thp=("Cell Throughput UL (Mbps)", "mean"),
+            User_DL_Thp=("User Throughput DL (Mbps)", "mean"),
+            User_UL_Thp=("User Throughput UL (Mbps)", "mean"),
             UL_PRB=("UL PRB Utilization (%)", "mean"),
         )
         .sort_values("Time_Sort")
@@ -461,11 +466,23 @@ with tab_site:
     ts_df["Retainability (%)"] = (ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, pd.NA) * 100).round(3)
     ts_df["Total Payload (GB)"] = ts_df["Total_Payload_GB"].round(2)
     ts_df["DL PRB (%)"] = ts_df["DL_PRB"].round(2)
-    ts_df["Cell DL Thp (Mbps)"] = ts_df["Cell_DL_Thp"].round(2)
-    ts_df["Cell UL Thp (Mbps)"] = ts_df["Cell_UL_Thp"].round(2)
     ts_df["UL PRB (%)"] = ts_df["UL_PRB"].round(2)
 
-    # Helper to render clean Tableau-like KPI card chart
+    # Smart fallback: use Cell Throughput if populated, else User Throughput
+    if ts_df["Cell_DL_Thp"].notna().any():
+        ts_df["DL_Thp_Plot"] = ts_df["Cell_DL_Thp"].round(2)
+        dl_thp_title = f"Avg of Cell DL Thp (Mbps) - {chart_suffix}"
+    else:
+        ts_df["DL_Thp_Plot"] = ts_df["User_DL_Thp"].round(2)
+        dl_thp_title = f"Avg of User DL Thp (Mbps) - {chart_suffix}"
+
+    if ts_df["Cell_UL_Thp"].notna().any():
+        ts_df["UL_Thp_Plot"] = ts_df["Cell_UL_Thp"].round(2)
+        ul_thp_title = f"Avg of Cell UL Thp (Mbps) - {chart_suffix}"
+    else:
+        ts_df["UL_Thp_Plot"] = ts_df["User_UL_Thp"].round(2)
+        ul_thp_title = f"Avg of User UL Thp (Mbps) - {chart_suffix}"
+
     def render_kpi_chart(df_plot, y_col, title_text, chart_type="line", baseline=None, y_fmt=".2f"):
         fig = go.Figure()
         if chart_type == "area":
@@ -524,8 +541,7 @@ with tab_site:
         with st.container(border=True):
             st.plotly_chart(fig, use_container_width=True)
 
-    # --- 4. 3x3 GRID OF 9 KPI CHARTS (MATCHING REFERENCE CAPTURE) ---
-    # Row 1: Availability, Accessibility, Retainability (with Baseline)
+    # --- 3x3 GRID OF 9 KPI CHARTS ---
     r1c1, r1c2, r1c3 = st.columns(3)
     with r1c1:
         render_kpi_chart(ts_df, "Availability (%)", f"Avg of Availability (%) - {chart_suffix}", "line", baseline=sla_threshold, y_fmt=".2f")
@@ -534,7 +550,6 @@ with tab_site:
     with r1c3:
         render_kpi_chart(ts_df, "Retainability (%)", f"Avg of Retainability (%) - {chart_suffix}", "line", baseline=sla_threshold, y_fmt=".3f")
 
-    # Row 2: Max Active User (Area), Total Payload GB (Area), DL PRB Utilization (Line)
     r2c1, r2c2, r2c3 = st.columns(3)
     with r2c1:
         render_kpi_chart(ts_df, "Max_Active_User", f"Max Active User - {chart_suffix}", "area", y_fmt=",.0f")
@@ -543,18 +558,17 @@ with tab_site:
     with r2c3:
         render_kpi_chart(ts_df, "DL PRB (%)", f"Avg of DL PRB Utilization (%) - {chart_suffix}", "line", y_fmt=".2f")
 
-    # Row 3: Cell DL Thp, Cell UL Thp, UL PRB Utilization
     r3c1, r3c2, r3c3 = st.columns(3)
     with r3c1:
-        render_kpi_chart(ts_df, "Cell DL Thp (Mbps)", f"Avg of Cell DL Thp (Mbps) - {chart_suffix}", "line", y_fmt=".2f")
+        render_kpi_chart(ts_df, "DL_Thp_Plot", dl_thp_title, "line", y_fmt=".2f")
     with r3c2:
-        render_kpi_chart(ts_df, "Cell UL Thp (Mbps)", f"Avg of Cell UL Thp (Mbps) - {chart_suffix}", "line", y_fmt=".2f")
+        render_kpi_chart(ts_df, "UL_Thp_Plot", ul_thp_title, "line", y_fmt=".2f")
     with r3c3:
         render_kpi_chart(ts_df, "UL PRB (%)", f"Avg of UL PRB Utilization (%) - {chart_suffix}", "line", y_fmt=".2f")
 
     st.divider()
 
-    # --- 5. TOP 15 SITES RANKING (FULL WIDTH, NO TREEMAP) ---
+    # --- TOP 15 SITES RANKING (FULL WIDTH) ---
     top_head1, top_head2 = st.columns([3, 1])
     with top_head1:
         st.subheader("🏆 Top 15 Sites Ranking")
@@ -566,7 +580,6 @@ with tab_site:
             key="top15_rank_metric",
         )
 
-    # Recalculate site summary within selected date range for Top 15 & Watchlists
     date_site_summary = (
         date_filtered_df.groupby(
             ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
@@ -612,7 +625,7 @@ with tab_site:
 
     st.divider()
 
-    # --- 6. BOTTOM DUAL WATCHLIST TABLES ---
+    # --- BOTTOM DUAL WATCHLIST TABLES ---
     w_left, w_right = st.columns(2)
     date_below_sla = int((date_site_summary["Availability (%)"] < sla_threshold).sum())
     date_high_prb = int((date_site_summary["DL PRB (%)"] >= prb_threshold).sum())

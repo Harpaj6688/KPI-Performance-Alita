@@ -9,7 +9,7 @@ import streamlit as st
 # 1. PAGE CONFIG & CLEAN LIGHT STYLING
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="BAKTI 4G LTE KPI Performance",
+    page_title="BAKTI 4G LTE SLA & KPI Monitor",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -34,10 +34,90 @@ st.markdown(
 )
 
 # ---------------------------------------------------------
-# 2. DATA LOADER (CACHED PER FILE WITH VERSION BUMP)
+# 2. KALIMANTAN GEO COORDINATES (PROVINSI & KAB/KOTA)
+# ---------------------------------------------------------
+PROV_COORDS = {
+    "KALIMANTAN BARAT": (-0.2787, 111.4753),
+    "KALIMANTAN TENGAH": (-1.6815, 113.3824),
+    "KALIMANTAN TIMUR": (0.5387, 116.4194),
+    "KALIMANTAN UTARA": (3.0731, 116.0414),
+}
+
+KAB_COORDS = {
+    # Kalimantan Barat
+    "SAMBAS": (1.3625, 109.2832),
+    "BENGKAYANG": (0.8221, 109.4777),
+    "LANDAK": (0.4237, 109.7592),
+    "MEMPAWAH": (0.2500, 109.1667),
+    "SANGGAU": (0.1194, 110.5889),
+    "KETAPANG": (-1.8500, 110.5000),
+    "SINTANG": (0.0681, 111.4981),
+    "KAPUAS HULU": (0.8167, 112.9333),
+    "SEKADAU": (0.0349, 110.9507),
+    "MELAWI": (-0.3361, 111.6981),
+    "KAYONG UTARA": (-1.1333, 110.1000),
+    "KUBU RAYA": (-0.2500, 109.4000),
+    "KOTA PONTIANAK": (-0.0263, 109.3425),
+    "KOTA SINGKAWANG": (0.9092, 108.9847),
+    # Kalimantan Tengah
+    "KOTAWARINGIN BARAT": (-2.4000, 111.7333),
+    "KOTAWARINGIN TIMUR": (-2.0833, 112.7500),
+    "KAPUAS": (-1.8000, 114.3833),
+    "BARITO SELATAN": (-1.8667, 114.7333),
+    "BARITO UTARA": (-0.9833, 115.1000),
+    "SUKAMARA": (-2.6250, 111.2361),
+    "LAMANDAU": (-1.8383, 111.2869),
+    "SERUYAN": (-2.3333, 112.2500),
+    "KATINGAN": (-1.8333, 113.4000),
+    "PULANG PISAU": (-3.1167, 114.0000),
+    "GUNUNG MAS": (-1.0500, 113.5000),
+    "BARITO TIMUR": (-1.9333, 115.1000),
+    "MURUNG RAYA": (-0.1500, 114.2667),
+    "KOTA PALANGKA RAYA": (-2.2136, 113.9108),
+    # Kalimantan Timur
+    "PASER": (-1.8667, 116.0333),
+    "KUTAI BARAT": (-0.2333, 115.6667),
+    "KUTAI KARTANEGARA": (-0.4402, 116.9814),
+    "KUTAI TIMUR": (0.8500, 117.5000),
+    "BERAU": (2.0000, 117.3000),
+    "PENAJAM PASER UTARA": (-1.2500, 116.6667),
+    "MAHAKAM ULU": (0.7500, 115.1500),
+    "KOTA BALIKPAPAN": (-1.2379, 116.8529),
+    "KOTA SAMARINDA": (-0.5022, 117.1536),
+    "KOTA BONTANG": (0.1333, 117.5000),
+    # Kalimantan Utara
+    "MALINAU": (3.5833, 116.6333),
+    "BULUNGAN": (2.9000, 117.1667),
+    "TANA TIDUNG": (3.5500, 116.9000),
+    "NUNUKAN": (4.1333, 117.6500),
+    "KOTA TARAKAN": (3.3274, 117.5785),
+}
+
+PROV_COLORS = {
+    "KALIMANTAN BARAT": "#59A14F",
+    "KALIMANTAN TENGAH": "#F28E2B",
+    "KALIMANTAN TIMUR": "#4E79A7",
+    "KALIMANTAN UTARA": "#E15759",
+}
+
+
+def resolve_kab_coord(kab_name: str, prov_name: str):
+    if not isinstance(kab_name, str):
+        return PROV_COORDS.get(prov_name, (0.0, 114.0))
+    clean = kab_name.upper().replace("KABUPATEN ", "").replace("KAB. ", "").strip()
+    if clean in KAB_COORDS:
+        return KAB_COORDS[clean]
+    for k, v in KAB_COORDS.items():
+        if k in clean or clean in k:
+            return v
+    return PROV_COORDS.get(prov_name, (0.0, 114.0))
+
+
+# ---------------------------------------------------------
+# 3. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v4"
+CACHE_VERSION = "v5"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -92,7 +172,7 @@ def load_all_data(data_folder: str = DATA_FOLDER) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 3. LOAD DATA & GLOBAL SIDEBAR FILTERS
+# 4. LOAD DATA & GLOBAL SIDEBAR FILTERS
 # ---------------------------------------------------------
 with st.spinner("Memuat dataset KPI harian..."):
     raw_df = load_all_data(DATA_FOLDER)
@@ -148,33 +228,18 @@ if filtered_df.empty:
     st.stop()
 
 # ---------------------------------------------------------
-# 4. HEADER & SHARED AGGREGATIONS
+# 5. HEADER & SHARED HELPER FUNCTIONS
 # ---------------------------------------------------------
 min_dt = filtered_df["Date_Parsed"].min().strftime("%d %b %Y")
 max_dt = filtered_df["Date_Parsed"].max().strftime("%d %b %Y")
 nan_val = float("nan")
 
-st.title("📡 BAKTI 4G LTE Network & Site KPI Monitor")
+st.title("📡 BAKTI 4G LTE SLA & Site KPI Monitor")
 st.caption(
     f"Periode Data: **{min_dt} – {max_dt}** | "
     f"Total Site Aktif: **{filtered_df['Site ID'].nunique()} Site** | "
     f"Penyedia MSS: **PT Alita Praya Mitra**"
 )
-
-total_avail_num = filtered_df["Availability Num"].sum()
-total_avail_den = filtered_df["Availability Denum"].sum()
-weighted_avail = (total_avail_num / total_avail_den * 100) if total_avail_den > 0 else 0.0
-
-rrc_sr = filtered_df["RRC Setup SR Num"].sum() / max(filtered_df["RRC Setup SR Denum"].sum(), 1)
-erab_sr = filtered_df["ERAB Setup SR Num"].sum() / max(filtered_df["ERAB Setup SR Denum"].sum(), 1)
-s1_sr = filtered_df["S1 Signaling SR Num"].sum() / max(filtered_df["S1 Signaling SR Denum"].sum(), 1)
-weighted_access = (rrc_sr * erab_sr * s1_sr) * 100
-
-ret_num = filtered_df["Retainability Num"].sum()
-ret_den = filtered_df["Retainability Denum"].sum()
-weighted_retain = (ret_num / ret_den * 100) if ret_den > 0 else 0.0
-
-total_payload_tb = filtered_df["Traffic/Payload (MB)"].sum() / (1024 * 1024)
 
 
 def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
@@ -193,6 +258,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
             DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
             Good_CQI=("Good CQI (%)", "mean"),
             Avg_Active_User=("Average Active User", "mean"),
+            Down_Days=("Availability (%)", lambda x: int((x == 0).sum())),
         )
     )
     summary["Availability (%)"] = pd.to_numeric(
@@ -210,17 +276,436 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
 
 
 site_summary = build_site_summary(filtered_df)
-below_sla_count = int((site_summary["Availability (%)"] < sla_threshold).sum())
 
 # ---------------------------------------------------------
-# 5. MAIN NAVIGATION TABS
+# 6. MAIN NAVIGATION TABS (3 TABS MATCHING WORKFLOW)
 # ---------------------------------------------------------
-tab_exec, tab_site = st.tabs(["📊 Executive Overview", "📡 Site-Level KPI Monitor"])
+tab_prov, tab_exec, tab_site = st.tabs(
+    ["🗺️ Dashboard Provinsi & SLA", "📊 Executive Overview", "📡 Site-Level KPI Monitor"]
+)
 
 # =========================================================
-# TAB 1: EXECUTIVE OVERVIEW
+# TAB 1: DASHBOARD PROVINSI & SLA (TABLEAU SUMMARY ADAPTATION)
+# =========================================================
+with tab_prov:
+    avail_months_sorted = (
+        filtered_df[["Month_Period", "Month_Label"]]
+        .dropna()
+        .drop_duplicates()
+        .sort_values("Month_Period", ascending=False)
+    )
+    month_list_desc = avail_months_sorted["Month_Label"].tolist()
+
+    min_d_prov = filtered_df["Date_Parsed"].min().date()
+    max_d_prov = filtered_df["Date_Parsed"].max().date()
+
+    p_ctrl1, p_ctrl2, p_ctrl3 = st.columns([1.2, 1.4, 1.1])
+    with p_ctrl1:
+        focus_month = st.selectbox(
+            "📅 Bulan Fokus (Scoreboard, Map & Ranking):",
+            month_list_desc,
+            index=0,
+            key="prov_focus_month",
+        )
+    with p_ctrl2:
+        trend_date_range = st.date_input(
+            "📈 Rentang Tanggal Grafik Harian:",
+            value=(min_d_prov, max_d_prov),
+            min_value=min_d_prov,
+            max_value=max_d_prov,
+            key="prov_trend_dates",
+        )
+    with p_ctrl3:
+        map_granularity = st.radio(
+            "🗺️ Level Peta Wilayah:",
+            ["Provinsi", "Kab/Kota"],
+            horizontal=True,
+            key="prov_map_level",
+        )
+
+    # Current focus month dataframe & previous month comparison
+    focus_df = filtered_df[filtered_df["Month_Label"] == focus_month].copy()
+    focus_site_sum = build_site_summary(focus_df)
+
+    curr_idx = month_list_desc.index(focus_month)
+    prev_month_label = month_list_desc[curr_idx + 1] if curr_idx + 1 < len(month_list_desc) else None
+
+    sitedown_curr = int((focus_site_sum["Availability (%)"] == 0).sum())
+    sla_breach_curr = int((focus_site_sum["Availability (%)"] < sla_threshold).sum())
+
+    if prev_month_label:
+        prev_df = filtered_df[filtered_df["Month_Label"] == prev_month_label]
+        prev_site_sum = build_site_summary(prev_df)
+        sitedown_prev = int((prev_site_sum["Availability (%)"] == 0).sum())
+        sla_breach_prev = int((prev_site_sum["Availability (%)"] < sla_threshold).sum())
+
+        diff_down = sitedown_curr - sitedown_prev
+        diff_sla = sla_breach_curr - sla_breach_prev
+        down_delta_str = f"{diff_down:+d} vs {prev_month_label} ({sitedown_prev} site)"
+        sla_delta_str = f"{diff_sla:+d} vs {prev_month_label} ({sla_breach_prev} site)"
+    else:
+        down_delta_str = "Bulan awal periode"
+        sla_delta_str = f"dari {len(focus_site_sum)} site aktif"
+
+    # --- TOP / MIDDLE 3-COLUMN LAYOUT (LEFT: KPI + ALL MONTH, CENTER: MAP, RIGHT: RANK + TABLES) ---
+    col_p_left, col_p_mid, col_p_right = st.columns([1.15, 1.35, 1.2])
+
+    # LEFT COLUMN: 2 Scoreboards + Availability All Month Bar Chart
+    with col_p_left:
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            st.metric(
+                label=f"🔴 Sitedown — {focus_month}",
+                value=f"{sitedown_curr} Site",
+                delta=down_delta_str,
+                delta_color="inverse",
+            )
+        with sc2:
+            st.metric(
+                label=f"⚠️ SLA < {sla_threshold:.0f}% — {focus_month}",
+                value=f"{sla_breach_curr} Site",
+                delta=sla_delta_str,
+                delta_color="inverse",
+            )
+
+        with st.container(border=True):
+            st.markdown("**📊 Availability — All Month**")
+            m_bar = (
+                filtered_df.groupby(["Month_Period", "Month_Label"], as_index=False)
+                .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
+                .sort_values("Month_Period")
+            )
+            m_bar["Avail (%)"] = pd.to_numeric(
+                m_bar["Num"] / m_bar["Den"].replace(0, nan_val) * 100, errors="coerce"
+            ).round(3)
+            m_bar["Short_Month"] = m_bar["Month_Period"].dt.strftime("%b")
+
+            fig_all_m = px.bar(
+                m_bar,
+                x="Short_Month",
+                y="Avail (%)",
+                text="Avail (%)",
+                color_discrete_sequence=["#4E79A7"],
+            )
+            fig_all_m.update_traces(texttemplate="%{text:.2f}", textposition="outside", textfont_size=9)
+            fig_all_m.add_hline(y=sla_threshold, line_dash="dash", line_color="#E15759", line_width=1.2)
+            fig_all_m.update_layout(
+                height=320,
+                margin=dict(l=10, r=10, t=20, b=10),
+                xaxis_title="",
+                yaxis=dict(
+                    title="",
+                    range=[max(85, m_bar["Avail (%)"].min() - 1.5), 100.5],
+                ),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(fig_all_m, use_container_width=True)
+
+    # CENTER COLUMN: INTERACTIVE MAP WITH GOOD / WARNING LEGEND
+    with col_p_mid:
+        with st.container(border=True):
+            st.markdown(f"**🗺️ Availability {map_granularity} — {focus_month}**")
+
+            if map_granularity == "Provinsi":
+                map_df = (
+                    focus_df.groupby("Provinsi", as_index=False)
+                    .agg(
+                        Total_Site=("Site ID", "nunique"),
+                        Num=("Availability Num", "sum"),
+                        Den=("Availability Denum", "sum"),
+                    )
+                )
+                map_df["Availability (%)"] = pd.to_numeric(
+                    map_df["Num"] / map_df["Den"].replace(0, nan_val) * 100, errors="coerce"
+                ).round(3)
+                map_df["lat"] = map_df["Provinsi"].map(lambda p: PROV_COORDS.get(p, (0.0, 114.0))[0])
+                map_df["lon"] = map_df["Provinsi"].map(lambda p: PROV_COORDS.get(p, (0.0, 114.0))[1])
+                map_df["Region_Label"] = (
+                    map_df["Provinsi"]
+                    + "<br>"
+                    + map_df["Total_Site"].astype(str)
+                    + " Site | "
+                    + map_df["Availability (%)"].astype(str)
+                    + "%"
+                )
+                hover_name_col = "Provinsi"
+                marker_size_max = 42
+                show_text_labels = True
+            else:
+                map_df = (
+                    focus_df.groupby(["Provinsi", "Kab/Kota"], as_index=False)
+                    .agg(
+                        Total_Site=("Site ID", "nunique"),
+                        Num=("Availability Num", "sum"),
+                        Den=("Availability Denum", "sum"),
+                    )
+                )
+                map_df["Availability (%)"] = pd.to_numeric(
+                    map_df["Num"] / map_df["Den"].replace(0, nan_val) * 100, errors="coerce"
+                ).round(3)
+                coords = map_df.apply(lambda r: resolve_kab_coord(r["Kab/Kota"], r["Provinsi"]), axis=1)
+                map_df["lat"] = [c[0] for c in coords]
+                map_df["lon"] = [c[1] for c in coords]
+                map_df["Region_Label"] = map_df["Kab/Kota"]
+                hover_name_col = "Kab/Kota"
+                marker_size_max = 26
+                show_text_labels = False
+
+            map_df["Availability Status"] = map_df["Availability (%)"].apply(
+                lambda v: f"Availability Good (>= {sla_threshold:.0f}%)"
+                if pd.notna(v) and v >= sla_threshold
+                else f"Availability Warning (< {sla_threshold:.0f}%)"
+            )
+
+            color_status_map = {
+                f"Availability Good (>= {sla_threshold:.0f}%)": "#59A14F",
+                f"Availability Warning (< {sla_threshold:.0f}%)": "#E15759",
+            }
+
+            fig_map = px.scatter_mapbox(
+                map_df,
+                lat="lat",
+                lon="lon",
+                size="Total_Site",
+                size_max=marker_size_max,
+                color="Availability Status",
+                color_discrete_map=color_status_map,
+                hover_name=hover_name_col,
+                hover_data={
+                    "Total_Site": True,
+                    "Availability (%)": ":.3f",
+                    "lat": False,
+                    "lon": False,
+                    "Availability Status": False,
+                },
+                text="Region_Label" if show_text_labels else None,
+                zoom=4.6,
+                center={"lat": 0.4, "lon": 113.8},
+            )
+            if show_text_labels:
+                fig_map.update_traces(
+                    textposition="top center",
+                    textfont=dict(size=10, color="#1E293B"),
+                )
+            fig_map.update_layout(
+                mapbox_style="carto-positron",
+                height=415,
+                margin=dict(l=0, r=0, t=5, b=0),
+                legend=dict(
+                    title="Availability Status",
+                    orientation="h",
+                    yanchor="bottom",
+                    y=0.01,
+                    xanchor="left",
+                    x=0.01,
+                    bgcolor="rgba(255,255,255,0.9)",
+                    bordercolor="#CBD5E1",
+                    borderwidth=1,
+                    font=dict(size=10),
+                ),
+            )
+            st.plotly_chart(fig_map, use_container_width=True)
+
+    # RIGHT COLUMN: Availability Ranking Provinsi + Site Down + Worst Availability Table
+    with col_p_right:
+        with st.container(border=True):
+            st.markdown(f"**🏆 Availability Ranking Provinsi — {focus_month}**")
+            prov_rank = (
+                focus_df.groupby("Provinsi", as_index=False)
+                .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
+            )
+            prov_rank["Avail (%)"] = pd.to_numeric(
+                prov_rank["Num"] / prov_rank["Den"].replace(0, nan_val) * 100, errors="coerce"
+            ).round(3)
+            prov_rank = prov_rank.sort_values("Avail (%)", ascending=True)
+
+            fig_prank = px.bar(
+                prov_rank,
+                x="Avail (%)",
+                y="Provinsi",
+                orientation="h",
+                text="Avail (%)",
+                color_discrete_sequence=["#4E79A7"],
+            )
+            fig_prank.update_traces(texttemplate="%{text:.3f}%", textposition="outside", textfont_size=10)
+            fig_prank.update_layout(
+                height=145,
+                margin=dict(l=5, r=45, t=5, b=5),
+                xaxis=dict(
+                    title="",
+                    range=[max(85, prov_rank["Avail (%)"].min() - 2), 101.2],
+                    showgrid=False,
+                    showticklabels=False,
+                ),
+                yaxis=dict(title="", tickfont=dict(size=10)),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(fig_prank, use_container_width=True)
+
+        # Table 1: SITE DOWN (Full Down 0% atau Partial Down < 50%)
+        with st.container(border=True):
+            sd_h1, sd_h2 = st.columns([3, 1])
+            sitedown_table = focus_site_sum[focus_site_sum["Availability (%)"] < 50.0].sort_values(
+                ["Availability (%)", "Down_Days"], ascending=[True, False]
+            )
+            with sd_h1:
+                st.markdown(f"**🔴 SITE DOWN — {focus_month} ({len(sitedown_table)} Site)**")
+            with sd_h2:
+                st.download_button(
+                    "⬇️ CSV",
+                    data=sitedown_table.to_csv(index=False).encode("utf-8"),
+                    file_name=f"site_down_{focus_month.replace(' ', '_')}.csv",
+                    mime="text/csv",
+                    key="dl_tab1_sitedown",
+                )
+            st.dataframe(
+                sitedown_table[["Provinsi", "Site ID", "Site Name", "Availability (%)", "Down_Days"]],
+                use_container_width=True,
+                height=115,
+                hide_index=True,
+            )
+
+        # Table 2: Worst Availability (< SLA)
+        with st.container(border=True):
+            wa_h1, wa_h2 = st.columns([3, 1])
+            worst_avail_tab1 = focus_site_sum[focus_site_sum["Availability (%)"] < sla_threshold].sort_values(
+                "Availability (%)", ascending=True
+            )
+            with wa_h1:
+                st.markdown(f"**🚨 Worst Availability — {focus_month} (`< {sla_threshold:.0f}%`: {len(worst_avail_tab1)} Site)**")
+            with wa_h2:
+                st.download_button(
+                    "⬇️ CSV",
+                    data=worst_avail_tab1.to_csv(index=False).encode("utf-8"),
+                    file_name=f"worst_availability_{focus_month.replace(' ', '_')}.csv",
+                    mime="text/csv",
+                    key="dl_tab1_worst_avail",
+                )
+            st.dataframe(
+                worst_avail_tab1[["Provinsi", "Site ID", "Site Name", "Availability (%)", "Payload (GB)"]],
+                use_container_width=True,
+                height=135,
+                hide_index=True,
+                column_config={
+                    "Availability (%)": st.column_config.ProgressColumn(
+                        "Avail (%)", format="%.2f%%", min_value=0, max_value=100
+                    ),
+                },
+            )
+
+    # --- BOTTOM ROW: TREND AVAILABILITY PROVINSI & TREND AVAILABILITY ALITA ---
+    if isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 2:
+        t_start, t_end = trend_date_range[0], trend_date_range[1]
+    elif isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 1:
+        t_start = t_end = trend_date_range[0]
+    else:
+        t_start = t_end = trend_date_range
+
+    daily_scope_df = filtered_df[
+        (filtered_df["Date_Parsed"].dt.date >= t_start)
+        & (filtered_df["Date_Parsed"].dt.date <= t_end)
+    ].copy()
+
+    b_left, b_right = st.columns(2)
+
+    with b_left:
+        with st.container(border=True):
+            st.markdown("**📈 Trend Availability Provinsi**")
+            prov_daily = (
+                daily_scope_df.groupby(["Date_Parsed", "Provinsi"], as_index=False)
+                .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
+                .sort_values("Date_Parsed")
+            )
+            prov_daily["Avail (%)"] = pd.to_numeric(
+                prov_daily["Num"] / prov_daily["Den"].replace(0, nan_val) * 100, errors="coerce"
+            ).round(3)
+
+            fig_prov_line = px.line(
+                prov_daily,
+                x="Date_Parsed",
+                y="Avail (%)",
+                color="Provinsi",
+                color_discrete_map=PROV_COLORS,
+            )
+            fig_prov_line.add_hline(
+                y=sla_threshold,
+                line_color="#E15759",
+                line_width=1.4,
+                annotation_text=f"Baseline ({sla_threshold:.0f}%)",
+                annotation_position="bottom left",
+                annotation_font=dict(size=10, color="#64748B"),
+            )
+            fig_prov_line.update_layout(
+                height=260,
+                margin=dict(l=15, r=15, t=10, b=10),
+                xaxis_title="",
+                yaxis_title="",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, title=""),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(fig_prov_line, use_container_width=True)
+
+    with b_right:
+        with st.container(border=True):
+            st.markdown("**📈 Trend Availability Alita (All Selected Sites)**")
+            alita_daily = (
+                daily_scope_df.groupby("Date_Parsed", as_index=False)
+                .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
+                .sort_values("Date_Parsed")
+            )
+            alita_daily["Avail (%)"] = pd.to_numeric(
+                alita_daily["Num"] / alita_daily["Den"].replace(0, nan_val) * 100, errors="coerce"
+            ).round(3)
+
+            fig_alita_line = go.Figure()
+            fig_alita_line.add_trace(
+                go.Scatter(
+                    x=alita_daily["Date_Parsed"],
+                    y=alita_daily["Avail (%)"],
+                    mode="lines",
+                    line=dict(color="#4E79A7", width=2.3),
+                    name="Alita Availability",
+                )
+            )
+            fig_alita_line.add_hline(
+                y=sla_threshold,
+                line_color="#E15759",
+                line_width=1.4,
+                annotation_text=f"Baseline ({sla_threshold:.0f}%)",
+                annotation_position="bottom left",
+                annotation_font=dict(size=10, color="#64748B"),
+            )
+            fig_alita_line.update_layout(
+                height=260,
+                margin=dict(l=15, r=15, t=10, b=10),
+                xaxis_title="",
+                yaxis_title="",
+                plot_bgcolor="white",
+                showlegend=False,
+            )
+            st.plotly_chart(fig_alita_line, use_container_width=True)
+
+
+# =========================================================
+# TAB 2: EXECUTIVE OVERVIEW
 # =========================================================
 with tab_exec:
+    total_avail_num = filtered_df["Availability Num"].sum()
+    total_avail_den = filtered_df["Availability Denum"].sum()
+    weighted_avail = (total_avail_num / total_avail_den * 100) if total_avail_den > 0 else 0.0
+
+    rrc_sr = filtered_df["RRC Setup SR Num"].sum() / max(filtered_df["RRC Setup SR Denum"].sum(), 1)
+    erab_sr = filtered_df["ERAB Setup SR Num"].sum() / max(filtered_df["ERAB Setup SR Denum"].sum(), 1)
+    s1_sr = filtered_df["S1 Signaling SR Num"].sum() / max(filtered_df["S1 Signaling SR Denum"].sum(), 1)
+    weighted_access = (rrc_sr * erab_sr * s1_sr) * 100
+
+    ret_num = filtered_df["Retainability Num"].sum()
+    ret_den = filtered_df["Retainability Denum"].sum()
+    weighted_retain = (ret_num / ret_den * 100) if ret_den > 0 else 0.0
+
+    total_payload_tb = filtered_df["Traffic/Payload (MB)"].sum() / (1024 * 1024)
+    below_sla_count = int((site_summary["Availability (%)"] < sla_threshold).sum())
+
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("🟢 Weighted Availability", f"{weighted_avail:.2f}%", f"{weighted_avail - sla_threshold:+.2f}% vs SLA")
     c2.metric("📶 Weighted Accessibility", f"{weighted_access:.2f}%")
@@ -332,8 +817,9 @@ with tab_exec:
         },
     )
 
+
 # =========================================================
-# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + INDEPENDENT TOP/WORST 10)
+# TAB 3: SITE-LEVEL KPI MONITOR (9-GRID KPI + TOP/WORST 10)
 # =========================================================
 with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
@@ -617,11 +1103,10 @@ with tab_site:
         rank_period_type = st.selectbox(
             "⏱️ Periode Ranking:",
             ["Day", "Week", "Month", "Year"],
-            index=2,  # Default: Month
+            index=2,
             key="rank_period_type_selector",
         )
 
-    # Build period options dynamically from filtered_df (latest first)
     rank_base_df = filtered_df.copy()
     if rank_period_type == "Day":
         rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.floor("D")
@@ -638,7 +1123,7 @@ with tab_site:
     elif rank_period_type == "Month":
         rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
         rank_base_df["P_Label"] = rank_base_df["Date_Parsed"].dt.strftime("%b %Y")
-    else:  # Year
+    else:
         rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
         rank_base_df["P_Label"] = rank_base_df["Date_Parsed"].dt.strftime("%Y")
 
@@ -704,66 +1189,3 @@ with tab_site:
             plot_bgcolor="white",
         )
         st.plotly_chart(fig_worst10, use_container_width=True)
-
-    st.divider()
-
-    # --- BOTTOM DUAL WATCHLIST TABLES (ALIGNED WITH RANKING PERIOD) ---
-    w_left, w_right = st.columns(2)
-    rank_below_sla = int((rank_site_summary["Availability (%)"] < sla_threshold).sum())
-    rank_high_prb = int((rank_site_summary["DL PRB (%)"] >= prb_threshold).sum())
-
-    with w_left:
-        h1, h2 = st.columns([3, 1])
-        with h1:
-            st.markdown(f"**🚨 Worst Availability Sites — {selected_rank_period} (`< {sla_threshold:.1f}% SLA`: {rank_below_sla} Site)**")
-        with h2:
-            worst_avail_df = rank_site_summary.sort_values("Availability (%)", ascending=True).copy()
-            st.download_button(
-                "⬇️ CSV",
-                data=worst_avail_df.to_csv(index=False).encode("utf-8"),
-                file_name=f"worst_availability_{selected_rank_period.replace(' ', '_')}.csv",
-                mime="text/csv",
-                key="dl_worst_avail",
-            )
-
-        st.dataframe(
-            worst_avail_df[
-                ["Site ID", "Site Name", "Kab/Kota", "Availability (%)", "Payload (GB)", "DL Thp (Mbps)"]
-            ].head(20),
-            use_container_width=True,
-            height=360,
-            hide_index=True,
-            column_config={
-                "Availability (%)": st.column_config.ProgressColumn(
-                    "Avail (%)", format="%.2f%%", min_value=0, max_value=100
-                ),
-            },
-        )
-
-    with w_right:
-        h3, h4 = st.columns([3, 1])
-        with h3:
-            st.markdown(f"**🔥 High DL PRB Utilization Sites — {selected_rank_period} (`>= {prb_threshold:.0f}%`: {rank_high_prb} Site)**")
-        with h4:
-            high_prb_df = rank_site_summary.sort_values("DL PRB (%)", ascending=False).copy()
-            st.download_button(
-                "⬇️ CSV",
-                data=high_prb_df.to_csv(index=False).encode("utf-8"),
-                file_name=f"high_prb_{selected_rank_period.replace(' ', '_')}.csv",
-                mime="text/csv",
-                key="dl_high_prb",
-            )
-
-        st.dataframe(
-            high_prb_df[
-                ["Site ID", "Site Name", "DL PRB (%)", "Avg Users", "DL Thp (Mbps)", "Availability (%)"]
-            ].head(20),
-            use_container_width=True,
-            height=360,
-            hide_index=True,
-            column_config={
-                "DL PRB (%)": st.column_config.ProgressColumn(
-                    "DL PRB (%)", format="%.2f%%", min_value=0, max_value=100
-                ),
-            },
-        )

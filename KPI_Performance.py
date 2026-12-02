@@ -324,7 +324,7 @@ with tab_exec:
     )
 
 # =========================================================
-# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + DATE GRANULARITY)
+# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + TOP/WORST 10)
 # =========================================================
 with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
@@ -579,18 +579,7 @@ with tab_site:
 
     st.divider()
 
-    # --- TOP 15 SITES RANKING (FULL WIDTH) ---
-    top_head1, top_head2 = st.columns([3, 1])
-    with top_head1:
-        st.subheader("🏆 Top 15 Sites Ranking")
-    with top_head2:
-        rank_by = st.selectbox(
-            "Urutkan Top 15 berdasarkan:",
-            ["Payload (GB)", "DL PRB (%)", "DL Thp (Mbps)", "Avg Users", "Good CQI (%)"],
-            label_visibility="collapsed",
-            key="top15_rank_metric",
-        )
-
+    # --- TOP 10 & WORST 10 SITES RANKING ---
     date_site_summary = (
         date_filtered_df.groupby(
             ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
@@ -614,27 +603,82 @@ with tab_site:
     date_site_summary["DL PRB (%)"] = pd.to_numeric(date_site_summary["DL_PRB_Util"], errors="coerce").round(2)
     date_site_summary["Good CQI (%)"] = pd.to_numeric(date_site_summary["Good_CQI"], errors="coerce").round(2)
     date_site_summary["Avg Users"] = pd.to_numeric(date_site_summary["Avg_Active_User"], errors="coerce").round(1)
+    date_site_summary["Label"] = date_site_summary["Site ID"] + " (" + date_site_summary["Site Name"].str[:14] + ")"
 
-    top_sites = date_site_summary.nlargest(15, rank_by).copy()
-    top_sites["Label"] = top_sites["Site ID"] + " (" + top_sites["Site Name"].str[:16] + ")"
+    rank_metric_options = [
+        "Payload (GB)",
+        "DL PRB (%)",
+        "DL Thp (Mbps)",
+        "Avg Users",
+        "Good CQI (%)",
+        "Availability (%)",
+    ]
 
-    fig_top = px.bar(
-        top_sites,
-        x="Label",
-        y=rank_by,
-        text=rank_by,
-        color_discrete_sequence=["#4E79A7"],
-    )
-    fig_top.update_traces(texttemplate="%{text:,.1f}", textposition="outside")
-    fig_top.update_layout(
-        height=350,
-        margin=dict(l=10, r=10, t=30, b=10),
-        xaxis_title="",
-        yaxis_title=rank_by,
-        xaxis_tickangle=-25,
-        plot_bgcolor="white",
-    )
-    st.plotly_chart(fig_top, use_container_width=True)
+    rank_left, rank_right = st.columns(2)
+
+    with rank_left:
+        t_head1, t_head2 = st.columns([1.6, 1])
+        with t_head1:
+            st.subheader("🏆 Top 10 Sites")
+        with t_head2:
+            top_rank_by = st.selectbox(
+                "Metrik Top 10:",
+                rank_metric_options,
+                index=0,
+                label_visibility="collapsed",
+                key="top10_rank_metric",
+            )
+
+        top10_sites = date_site_summary.dropna(subset=[top_rank_by]).nlargest(10, top_rank_by).copy()
+        fig_top10 = px.bar(
+            top10_sites,
+            x="Label",
+            y=top_rank_by,
+            text=top_rank_by,
+            color_discrete_sequence=["#4E79A7"],
+        )
+        fig_top10.update_traces(texttemplate="%{text:,.1f}", textposition="outside")
+        fig_top10.update_layout(
+            height=340,
+            margin=dict(l=10, r=10, t=30, b=10),
+            xaxis_title="",
+            yaxis_title=top_rank_by,
+            xaxis_tickangle=-35,
+            plot_bgcolor="white",
+        )
+        st.plotly_chart(fig_top10, use_container_width=True)
+
+    with rank_right:
+        w_head1, w_head2 = st.columns([1.6, 1])
+        with w_head1:
+            st.subheader("📉 Worst 10 Sites")
+        with w_head2:
+            worst_rank_by = st.selectbox(
+                "Metrik Worst 10:",
+                rank_metric_options,
+                index=0,
+                label_visibility="collapsed",
+                key="worst10_rank_metric",
+            )
+
+        worst10_sites = date_site_summary.dropna(subset=[worst_rank_by]).nsmallest(10, worst_rank_by).copy()
+        fig_worst10 = px.bar(
+            worst10_sites,
+            x="Label",
+            y=worst_rank_by,
+            text=worst_rank_by,
+            color_discrete_sequence=["#E15759"],
+        )
+        fig_worst10.update_traces(texttemplate="%{text:,.1f}", textposition="outside")
+        fig_worst10.update_layout(
+            height=340,
+            margin=dict(l=10, r=10, t=30, b=10),
+            xaxis_title="",
+            yaxis_title=worst_rank_by,
+            xaxis_tickangle=-35,
+            plot_bgcolor="white",
+        )
+        st.plotly_chart(fig_worst10, use_container_width=True)
 
     st.divider()
 

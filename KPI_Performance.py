@@ -478,7 +478,7 @@ def build_sun_sat_week_cols(dt_series: pd.Series):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v17"
+CACHE_VERSION = "v18"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -528,10 +528,14 @@ def load_single_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
         if col not in text_cols:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    # Standardize Average CQI column across CSV variants
-    cqi_candidates = ["Average CQI", "Avg CQI", "CQI", "Good CQI (%)"]
-    found_cqi = next((c for c in cqi_candidates if c in df.columns), None)
-    df["Avg_CQI_Val"] = df[found_cqi] if found_cqi else float("nan")
+    # Separate true Average CQI from Good CQI (%) so fallback works cleanly
+    avg_cqi_col = next(
+        (c for c in ["Average CQI", "Avg CQI", "CQI"] if c in df.columns and df[c].notna().any()),
+        None,
+    )
+    df["Raw_Avg_CQI"] = df[avg_cqi_col] if avg_cqi_col else float("nan")
+    if "Good CQI (%)" not in df.columns:
+        df["Good CQI (%)"] = float("nan")
 
     return df
 
@@ -553,6 +557,8 @@ with st.spinner("Memuat dataset KPI harian..."):
 if raw_df.empty:
     st.error(f"Folder `{DATA_FOLDER}/` kosong atau belum terbaca.")
     st.stop()
+
+HAS_TRUE_AVG_CQI = bool(raw_df["Raw_Avg_CQI"].notna().any())
 
 st.sidebar.header("🎛️ Filter Operasional")
 
@@ -627,7 +633,8 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
             Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
             DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
             DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
-            Avg_CQI=("Avg_CQI_Val", "mean"),
+            Avg_CQI=("Raw_Avg_CQI", "mean"),
+            Good_CQI=("Good CQI (%)", "mean"),
             Max_Active_User=("Max Active User", "max"),
             Down_Days=("Availability (%)", lambda x: int((x == 0).sum())),
         )
@@ -652,6 +659,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
     summary["DL Thp (Mbps)"] = pd.to_numeric(summary["DL_Thp_Mbps"], errors="coerce").round(2)
     summary["DL PRB (%)"] = pd.to_numeric(summary["DL_PRB_Util"], errors="coerce").round(2)
     summary["Avg CQI"] = pd.to_numeric(summary["Avg_CQI"], errors="coerce").round(2)
+    summary["Good CQI (%)"] = pd.to_numeric(summary["Good_CQI"], errors="coerce").round(2)
     summary["Max Active User"] = pd.to_numeric(summary["Max_Active_User"], errors="coerce").round(0)
     summary["Prov"] = summary["Provinsi"].map(lambda p: PROV_SHORT.get(p, p))
     summary["Label"] = summary["Site ID"] + " (" + summary["Site Name"].str[:14] + ")"
@@ -1437,8 +1445,17 @@ with tab_site:
     s_payload_gb = site_df["Traffic/Payload (MB)"].sum() / 1024
     s_dl_thp = site_df["User Throughput DL (Mbps)"].mean()
     s_dl_prb = site_df["DL PRB Utilization (%)"].mean()
-    s_avg_cqi = site_df["Avg_CQI_Val"].mean()
     s_max_users = site_df["Max Active User"].max()
+
+    # Use true Average CQI if available in CSV, otherwise cleanly fallback to Good CQI (%)
+    if site_df["Raw_Avg_CQI"].notna().any():
+        cqi_card_label = "AVG CQI"
+        s_cqi_val = site_df["Raw_Avg_CQI"].mean()
+        cqi_card_str = f"{s_cqi_val:.2f}" if pd.notna(s_cqi_val) else "0.00"
+    else:
+        cqi_card_label = "GOOD CQI"
+        s_cqi_val = site_df["Good CQI (%)"].mean()
+        cqi_card_str = f"{s_cqi_val:.1f}%" if pd.notna(s_cqi_val) else "0.0%"
 
     k1, k2, k3, k4, k5, k6, k7, k8 = st.columns(8)
     k1.metric("4G AVAIL", f"{s_avail:.2f}%")
@@ -1447,7 +1464,7 @@ with tab_site:
     k4.metric("PAYLOAD", f"{s_payload_gb:,.1f} GB")
     k5.metric("DL USER THP", f"{s_dl_thp:.2f} Mbps" if pd.notna(s_dl_thp) else "0.00 Mbps")
     k6.metric("DL PRB UTIL", f"{s_dl_prb:.1f}%" if pd.notna(s_dl_prb) else "0.0%")
-    k7.metric("AVG CQI", f"{s_avg_cqi:.2f}" if pd.notna(s_avg_cqi) else "0.00")
+    k7.metric(cqi_card_label, cqi_card_str)
     k8.metric("MAX ACTIVE USER", f"{int(s_max_users):,}" if pd.notna(s_max_users) else "0")
 
     st.markdown("")
@@ -1621,12 +1638,13 @@ with tab_site:
 
     rk_ctrl1, rk_ctrl2, rk_ctrl3 = st.columns([1.2, 1, 1.4])
 
+    cqi_rank_col = "Avg CQI" if HAS_TRUE_AVG_CQI else "Good CQI (%)"
     rank_metric_options = [
         "Payload (GB)",
         "DL PRB (%)",
         "DL Thp (Mbps)",
         "Max Active User",
-        "Avg CQI",
+        cqi_rank_col,
         "Availability (%)",
     ]
 

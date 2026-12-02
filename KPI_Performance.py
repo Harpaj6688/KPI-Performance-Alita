@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 # ---------------------------------------------------------
 # 1. PAGE CONFIG & SINGLE-VIEW COMPACT STYLING
@@ -187,6 +188,145 @@ def get_bakti_logo_html() -> str:
     """
 
 
+def render_capture_button(filename_tag: str):
+    safe_tag = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in filename_tag)
+    components.html(
+        f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <style>
+            body {{
+                margin: 0;
+                padding: 0;
+                display: flex;
+                align-items: flex-end;
+                justify-content: flex-end;
+                height: 62px;
+                background: transparent;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            }}
+            #cap-btn {{
+                background: linear-gradient(135deg, #1B3281 0%, #2B4C9B 100%);
+                color: #FFFFFF;
+                border: none;
+                border-radius: 8px;
+                padding: 9px 14px;
+                font-size: 12.5px;
+                font-weight: 700;
+                cursor: pointer;
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                box-shadow: 0 2px 5px rgba(27, 50, 129, 0.25);
+                transition: all 0.15s ease;
+                white-space: nowrap;
+            }}
+            #cap-btn:hover {{
+                background: linear-gradient(135deg, #142663 0%, #1B3281 100%);
+                transform: translateY(-1px);
+            }}
+            #cap-btn:disabled {{
+                opacity: 0.7;
+                cursor: wait;
+            }}
+        </style>
+        </head>
+        <body>
+            <button id="cap-btn" onclick="captureReport()">📸 Capture Report</button>
+            <script>
+            // Ensure WebGL map canvas keeps its drawing buffer for crisp PNG export
+            (function() {{
+                try {{
+                    const pWin = window.parent;
+                    if (!pWin.__webglBufferPatched && pWin.HTMLCanvasElement) {{
+                        const origGetContext = pWin.HTMLCanvasElement.prototype.getContext;
+                        pWin.HTMLCanvasElement.prototype.getContext = function(type, attrs) {{
+                            if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {{
+                                attrs = Object.assign({{}}, attrs || {{}}, {{ preserveDrawingBuffer: true }});
+                            }}
+                            return origGetContext.call(this, type, attrs);
+                        }};
+                        pWin.__webglBufferPatched = true;
+                    }}
+                }} catch (e) {{}}
+            }})();
+
+            function loadHtml2Canvas(pDoc) {{
+                return new Promise((resolve, reject) => {{
+                    if (window.parent.html2canvas) {{
+                        resolve(window.parent.html2canvas);
+                        return;
+                    }}
+                    const script = pDoc.createElement('script');
+                    script.src = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
+                    script.onload = () => resolve(window.parent.html2canvas);
+                    script.onerror = reject;
+                    pDoc.head.appendChild(script);
+                }});
+            }}
+
+            async function captureReport() {{
+                const btn = document.getElementById('cap-btn');
+                const origText = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '⏳ Rendering...';
+
+                try {{
+                    const pDoc = window.parent.document;
+                    const h2c = await loadHtml2Canvas(pDoc);
+
+                    const startEl = pDoc.getElementById('report-capture-start');
+                    const endEl = pDoc.getElementById('report-capture-end');
+
+                    if (!startEl || !endEl) {{
+                        alert('Area report belum siap, silakan coba lagi.');
+                        return;
+                    }}
+
+                    const scrollX = window.parent.scrollX || 0;
+                    const scrollY = window.parent.scrollY || 0;
+                    const startRect = startEl.getBoundingClientRect();
+                    const endRect = endEl.getBoundingClientRect();
+
+                    const cropX = Math.max(0, startRect.left + scrollX - 8);
+                    const cropY = Math.max(0, startRect.top + scrollY - 4);
+                    const cropW = Math.min(pDoc.documentElement.scrollWidth - cropX, startRect.width + 16);
+                    const cropH = Math.max(200, (endRect.bottom + scrollY) - cropY + 8);
+
+                    const canvas = await h2c(pDoc.body, {{
+                        scale: 2,
+                        useCORS: true,
+                        allowTaint: true,
+                        backgroundColor: '#FFFFFF',
+                        x: cropX,
+                        y: cropY,
+                        width: cropW,
+                        height: cropH,
+                        windowWidth: pDoc.documentElement.scrollWidth,
+                        windowHeight: pDoc.documentElement.scrollHeight
+                    }});
+
+                    const link = pDoc.createElement('a');
+                    link.download = 'SLA_KPI_Report_{safe_tag}.png';
+                    link.href = canvas.toDataURL('image/png');
+                    link.click();
+                }} catch (err) {{
+                    console.error(err);
+                    alert('Gagal melakukan capture otomatis: ' + err.message);
+                }} finally {{
+                    btn.disabled = false;
+                    btn.innerHTML = origText;
+                }}
+            }}
+            </script>
+        </body>
+        </html>
+        """,
+        height=64,
+    )
+
+
 # ---------------------------------------------------------
 # 3. KALIMANTAN GEO COORDINATES & SHORT LABELS
 # ---------------------------------------------------------
@@ -293,7 +433,7 @@ def build_sun_sat_week_cols(dt_series: pd.Series):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v14"
+CACHE_VERSION = "v15"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -598,9 +738,9 @@ with tab_prov:
     min_d_prov = filtered_df["Date_Parsed"].min().date()
     max_d_prov = filtered_df["Date_Parsed"].max().date()
 
-    # TOP ROW (ABOVE HEADER): Compact Filter Controls — Excluded When Capturing From Header Down
+    # TOP ROW (ABOVE HEADER): Compact Filter Controls + 1-Click Capture Button
     with st.container(border=True):
-        f_col1, f_col2, f_col3, f_col4 = st.columns([0.85, 1.55, 1.15, 0.90])
+        f_col1, f_col2, f_col3, f_col4, f_col5 = st.columns([0.80, 1.45, 1.10, 0.85, 0.72])
         with f_col1:
             period_mode = st.radio(
                 "⏱️ Mode Periode:",
@@ -690,6 +830,8 @@ with tab_prov:
                 horizontal=True,
                 key="prov_map_level",
             )
+        with f_col5:
+            render_capture_button(file_tag)
 
     # Resolve shared date range for Bar Chart & Bottom Line Charts
     if isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 2:
@@ -704,7 +846,10 @@ with tab_prov:
         & (filtered_df["Date_Parsed"].dt.date <= t_end)
     ].copy()
 
-    # CAPTURE START: OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
+    # CAPTURE START ANCHOR
+    st.markdown('<div id="report-capture-start"></div>', unsafe_allow_html=True)
+
+    # OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
     alita_logo_html = get_alita_logo_html()
     bakti_logo_html = get_bakti_logo_html()
     active_sites_focus = focus_df["Site ID"].nunique()
@@ -1035,7 +1180,7 @@ with tab_prov:
                 )
             st.markdown(render_worst_avail_html(worst_avail_tab1, height_px=448), unsafe_allow_html=True)
 
-    # Bottom Trend Charts (CAPTURE END)
+    # Bottom Trend Charts
     prov_daily = (
         daily_scope_df.groupby(["Date_Parsed", "Provinsi"], as_index=False)
         .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
@@ -1140,6 +1285,9 @@ with tab_prov:
                 showlegend=True,
             )
             st.plotly_chart(fig_alita_line, use_container_width=True)
+
+    # CAPTURE END ANCHOR
+    st.markdown('<div id="report-capture-end"></div>', unsafe_allow_html=True)
 
 
 # =========================================================

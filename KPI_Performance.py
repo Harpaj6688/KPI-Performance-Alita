@@ -1,3 +1,4 @@
+import base64
 import glob
 import html
 import os
@@ -10,7 +11,7 @@ import streamlit as st
 # 1. PAGE CONFIG & SINGLE-VIEW COMPACT STYLING
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="BAKTI 4G LTE SLA & KPI Monitor",
+    page_title="BAKTI Komdigi × PT Alita Praya Mitra | SLA & KPI Monitor",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -43,6 +44,55 @@ st.markdown(
     div[data-testid="stMetricLabel"] { font-size: 0.74rem; font-weight: 600; color: #475569; }
     div[data-testid="stMetricDelta"] { font-size: 0.69rem; }
     div[data-testid="stVerticalBlock"] > div { gap: 0.38rem; }
+
+    /* Capture-Ready Official Collaboration Header Banner */
+    .collab-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: linear-gradient(90deg, #F8FAFC 0%, #EFF6FF 50%, #F8FAFC 100%);
+        border: 1px solid #CBD5E1;
+        border-left: 5px solid #1D4ED8;
+        border-right: 5px solid #0284C7;
+        border-radius: 10px;
+        padding: 10px 18px;
+        margin-top: 2px;
+        margin-bottom: 4px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    .collab-logo-box {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 185px;
+    }
+    .collab-logo-box.right {
+        justify-content: flex-end;
+    }
+    .collab-center {
+        text-align: center;
+        flex: 1;
+        padding: 0 12px;
+    }
+    .collab-title {
+        font-size: 1.38rem;
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: 0.4px;
+        line-height: 1.15;
+        margin: 0;
+    }
+    .collab-subtitle {
+        font-size: 0.80rem;
+        font-weight: 600;
+        color: #1E40AF;
+        margin-top: 3px;
+    }
+    .collab-meta {
+        font-size: 0.72rem;
+        color: #475569;
+        margin-top: 2px;
+    }
 
     /* Compact High-Density HTML Tables for 1-View SLA Monitoring */
     .sla-tbl-wrap {
@@ -102,8 +152,59 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
 # ---------------------------------------------------------
-# 2. KALIMANTAN GEO COORDINATES & SHORT LABELS
+# 2. BRAND LOGOS HELPER (AUTO-LOAD LOCAL PNG OR VECTOR SVG)
+# ---------------------------------------------------------
+def get_alita_logo_html() -> str:
+    for path in ["logo_alita.png", "assets/logo_alita.png", "Data_KPI/logo_alita.png"]:
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("utf-8")
+            return f"<img src='data:image/png;base64,{b64}' style='height:42px;object-fit:contain;' alt='PT Alita Praya Mitra'/>"
+
+    return """
+    <div style="display:flex;align-items:center;gap:9px;">
+        <svg width="40" height="40" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="48" height="48" rx="10" fill="#1E3A8A"/>
+            <path d="M24 9L37 38H30.5L27.8 31.5H20.2L17.5 38H11L24 9Z" fill="#FFFFFF"/>
+            <path d="M24 17.5L21.6 25.5H26.4L24 17.5Z" fill="#38BDF8"/>
+            <circle cx="36" cy="12" r="3.5" fill="#38BDF8"/>
+        </svg>
+        <div style="line-height:1.1;text-align:left;">
+            <div style="font-size:0.98rem;font-weight:800;color:#1E3A8A;letter-spacing:0.6px;">ALITA</div>
+            <div style="font-size:0.65rem;font-weight:600;color:#475569;">PT Alita Praya Mitra</div>
+        </div>
+    </div>
+    """
+
+
+def get_bakti_logo_html() -> str:
+    for path in ["logo_bakti.png", "assets/logo_bakti.png", "Data_KPI/logo_bakti.png"]:
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("utf-8")
+            return f"<img src='data:image/png;base64,{b64}' style='height:42px;object-fit:contain;' alt='BAKTI Komdigi'/>"
+
+    return """
+    <div style="display:flex;align-items:center;gap:9px;">
+        <div style="line-height:1.1;text-align:right;">
+            <div style="font-size:0.95rem;font-weight:800;color:#0369A1;letter-spacing:0.5px;">BAKTI</div>
+            <div style="font-size:0.65rem;font-weight:700;color:#0284C7;letter-spacing:0.4px;">KOMDIGI RI</div>
+        </div>
+        <svg width="40" height="40" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="48" height="48" rx="10" fill="#0369A1"/>
+            <circle cx="24" cy="24" r="13" stroke="#7DD3FC" stroke-width="2.2" stroke-dasharray="4 2"/>
+            <path d="M15 27C18 20 30 20 33 27" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M19 31C21 26.5 27 26.5 29 31" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="24" cy="17" r="3.2" fill="#FACC15"/>
+        </svg>
+    </div>
+    """
+
+
+# ---------------------------------------------------------
+# 3. KALIMANTAN GEO COORDINATES & SHORT LABELS
 # ---------------------------------------------------------
 PROV_COORDS = {
     "KALIMANTAN BARAT": (-0.2787, 111.4753),
@@ -186,10 +287,10 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
 
 
 # ---------------------------------------------------------
-# 3. DATA LOADER (CACHED PER FILE)
+# 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v9"
+CACHE_VERSION = "v10"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -255,7 +356,7 @@ def load_all_data(data_folder: str = DATA_FOLDER) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------
-# 4. LOAD DATA & GLOBAL SIDEBAR FILTERS
+# 5. LOAD DATA & GLOBAL SIDEBAR FILTERS
 # ---------------------------------------------------------
 with st.spinner("Memuat dataset KPI harian..."):
     raw_df = load_all_data(DATA_FOLDER)
@@ -311,7 +412,7 @@ if filtered_df.empty:
     st.stop()
 
 # ---------------------------------------------------------
-# 5. SHARED HELPER FUNCTIONS
+# 6. SHARED HELPER FUNCTIONS
 # ---------------------------------------------------------
 min_dt = filtered_df["Date_Parsed"].min().strftime("%d %b %Y")
 max_dt = filtered_df["Date_Parsed"].max().strftime("%d %b %Y")
@@ -456,14 +557,14 @@ def render_history_down_html(df_rows: pd.DataFrame, height_px: int = 212) -> str
 site_summary = build_site_summary(filtered_df)
 
 # ---------------------------------------------------------
-# 6. MAIN NAVIGATION TABS (3 TABS — VISIBLE AT TOP)
+# 7. MAIN NAVIGATION TABS (3 TABS — VISIBLE AT TOP)
 # ---------------------------------------------------------
 tab_prov, tab_exec, tab_site = st.tabs(
     ["🗺️ Dashboard Provinsi & SLA", "📊 Executive Overview", "📡 Site-Level KPI Monitor"]
 )
 
 # =========================================================
-# TAB 1: DASHBOARD PROVINSI & SLA (MONTHLY & MULTI-WEEKLY)
+# TAB 1: DASHBOARD PROVINSI & SLA (FILTER ABOVE HEADER FOR CLEAN CAPTURE)
 # =========================================================
 with tab_prov:
     avail_months_sorted = (
@@ -485,102 +586,116 @@ with tab_prov:
     min_d_prov = filtered_df["Date_Parsed"].min().date()
     max_d_prov = filtered_df["Date_Parsed"].max().date()
 
-    # Row 1: Compact Title + Period Mode (Monthly/Weekly) + Controls
-    hdr_col, p_mode_col, p_ctrl1, p_ctrl2, p_ctrl3 = st.columns([1.35, 0.72, 1.15, 1.00, 0.78])
-    with hdr_col:
-        st.markdown(
-            f"<div style='padding-top:2px;'>"
-            f"<span style='font-size:1.18rem;font-weight:700;color:#0F172A;'>📡 MONITORING SLA PAKET 6</span><br>"
-            f"<span style='font-size:0.73rem;color:#64748B;'>Data: <b>{min_dt} – {max_dt}</b> | Aktif: <b>{filtered_df['Site ID'].nunique()} Site</b> | PT Alita Praya Mitra</span>"
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-    with p_mode_col:
-        period_mode = st.radio(
-            "⏱️ Periode:",
-            ["Monthly", "Weekly"],
-            horizontal=True,
-            key="prov_period_mode",
-        )
-
-    if period_mode == "Monthly":
-        with p_ctrl1:
-            focus_month = st.selectbox(
-                "📅 Bulan Fokus:",
-                month_list_desc,
-                index=0,
-                key="prov_focus_month",
+    # TOP ROW (ABOVE HEADER): Compact Filter Controls — Excluded When Capturing From Header Down
+    with st.container(border=True):
+        f_col1, f_col2, f_col3, f_col4 = st.columns([0.85, 1.55, 1.15, 0.90])
+        with f_col1:
+            period_mode = st.radio(
+                "⏱️ Mode Periode:",
+                ["Monthly", "Weekly"],
+                horizontal=True,
+                key="prov_period_mode",
             )
-        focus_df = filtered_df[filtered_df["Month_Label"] == focus_month].copy()
-        focus_badge_label = focus_month
-        file_tag = focus_month.replace(" ", "_")
 
-        curr_idx = month_list_desc.index(focus_month)
-        prev_month_label = month_list_desc[curr_idx + 1] if curr_idx + 1 < len(month_list_desc) else None
-        if prev_month_label:
-            prev_df = filtered_df[filtered_df["Month_Label"] == prev_month_label].copy()
-            prev_compare_label = prev_month_label
+        if period_mode == "Monthly":
+            with f_col2:
+                focus_month = st.selectbox(
+                    "📅 Bulan Fokus:",
+                    month_list_desc,
+                    index=0,
+                    key="prov_focus_month",
+                )
+            focus_df = filtered_df[filtered_df["Month_Label"] == focus_month].copy()
+            focus_badge_label = focus_month
+            file_tag = focus_month.replace(" ", "_")
+
+            curr_idx = month_list_desc.index(focus_month)
+            prev_month_label = month_list_desc[curr_idx + 1] if curr_idx + 1 < len(month_list_desc) else None
+            if prev_month_label:
+                prev_df = filtered_df[filtered_df["Month_Label"] == prev_month_label].copy()
+                prev_compare_label = prev_month_label
+            else:
+                prev_df = pd.DataFrame()
+                prev_compare_label = None
         else:
-            prev_df = pd.DataFrame()
-            prev_compare_label = None
-    else:
-        with p_ctrl1:
-            selected_weeks = st.multiselect(
-                "📅 Pilih Week (Multi-Select):",
-                week_list_desc,
-                default=[week_list_desc[0]] if week_list_desc else [],
-                key="prov_focus_weeks",
+            with f_col2:
+                selected_weeks = st.multiselect(
+                    "📅 Pilih Week (Multi-Select):",
+                    week_list_desc,
+                    default=[week_list_desc[0]] if week_list_desc else [],
+                    key="prov_focus_weeks",
+                )
+            if not selected_weeks:
+                st.info("Pilih minimal 1 minggu pada dropdown **Pilih Week (Multi-Select)** di atas.")
+                st.stop()
+
+            focus_df = filtered_df[filtered_df["Week_Label"].isin(selected_weeks)].copy()
+            selected_week_periods = sorted(
+                avail_weeks_sorted[avail_weeks_sorted["Week_Label"].isin(selected_weeks)]["Week_Period"].tolist()
             )
-        if not selected_weeks:
-            st.info("Pilih minimal 1 minggu pada dropdown **Pilih Week (Multi-Select)** di atas.")
-            st.stop()
+            short_names = [str(wp.start_time.strftime("W%V")) for wp in selected_week_periods]
+            if len(short_names) == 1:
+                focus_badge_label = selected_weeks[0]
+            elif len(short_names) <= 3:
+                focus_badge_label = ", ".join(short_names)
+            else:
+                focus_badge_label = f"{len(short_names)} Weeks ({short_names[0]}..{short_names[-1]})"
+            file_tag = "_".join(short_names)
 
-        focus_df = filtered_df[filtered_df["Week_Label"].isin(selected_weeks)].copy()
-        selected_week_periods = sorted(
-            avail_weeks_sorted[avail_weeks_sorted["Week_Label"].isin(selected_weeks)]["Week_Period"].tolist()
-        )
-        short_names = [str(wp.start_time.strftime("W%V")) for wp in selected_week_periods]
-        if len(short_names) == 1:
-            focus_badge_label = selected_weeks[0]
-        elif len(short_names) <= 3:
-            focus_badge_label = ", ".join(short_names)
-        else:
-            focus_badge_label = f"{len(short_names)} Weeks ({short_names[0]}..{short_names[-1]})"
-        file_tag = "_".join(short_names)
+            all_weeks_asc = avail_weeks_sorted.sort_values("Week_Period", ascending=True)["Week_Period"].tolist()
+            earliest_wp = selected_week_periods[0]
+            n_sel = len(selected_week_periods)
+            if earliest_wp in all_weeks_asc:
+                e_idx = all_weeks_asc.index(earliest_wp)
+                prev_wps = all_weeks_asc[max(0, e_idx - n_sel):e_idx]
+            else:
+                prev_wps = []
 
-        # Compare against the immediately preceding N weeks block
-        all_weeks_asc = avail_weeks_sorted.sort_values("Week_Period", ascending=True)["Week_Period"].tolist()
-        earliest_wp = selected_week_periods[0]
-        n_sel = len(selected_week_periods)
-        if earliest_wp in all_weeks_asc:
-            e_idx = all_weeks_asc.index(earliest_wp)
-            prev_wps = all_weeks_asc[max(0, e_idx - n_sel):e_idx]
-        else:
-            prev_wps = []
+            if prev_wps:
+                prev_df = filtered_df[filtered_df["Week_Period"].isin(prev_wps)].copy()
+                prev_shorts = [str(wp.start_time.strftime("W%V")) for wp in prev_wps]
+                prev_compare_label = prev_shorts[0] if len(prev_shorts) == 1 else f"{len(prev_shorts)} wk prev"
+            else:
+                prev_df = pd.DataFrame()
+                prev_compare_label = None
 
-        if prev_wps:
-            prev_df = filtered_df[filtered_df["Week_Period"].isin(prev_wps)].copy()
-            prev_shorts = [str(wp.start_time.strftime("W%V")) for wp in prev_wps]
-            prev_compare_label = prev_shorts[0] if len(prev_shorts) == 1 else f"{len(prev_shorts)} wk prev"
-        else:
-            prev_df = pd.DataFrame()
-            prev_compare_label = None
+        with f_col3:
+            trend_date_range = st.date_input(
+                "📈 Rentang Tren Harian:",
+                value=(min_d_prov, max_d_prov),
+                min_value=min_d_prov,
+                max_value=max_d_prov,
+                key="prov_trend_dates",
+            )
+        with f_col4:
+            map_granularity = st.radio(
+                "🗺️ Level Map:",
+                ["Provinsi", "Kab/Kota"],
+                horizontal=True,
+                key="prov_map_level",
+            )
 
-    with p_ctrl2:
-        trend_date_range = st.date_input(
-            "📈 Rentang Tren Harian:",
-            value=(min_d_prov, max_d_prov),
-            min_value=min_d_prov,
-            max_value=max_d_prov,
-            key="prov_trend_dates",
-        )
-    with p_ctrl3:
-        map_granularity = st.radio(
-            "🗺️ Level Map:",
-            ["Provinsi", "Kab/Kota"],
-            horizontal=True,
-            key="prov_map_level",
-        )
+    # CAPTURE START: OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
+    alita_logo_html = get_alita_logo_html()
+    bakti_logo_html = get_bakti_logo_html()
+    st.markdown(
+        f"""
+        <div class="collab-banner">
+            <div class="collab-logo-box">{alita_logo_html}</div>
+            <div class="collab-center">
+                <div class="collab-title">DASHBOARD MONITORING SLA &amp; KPI NETWORK — PAKET 6</div>
+                <div class="collab-subtitle">Kemitraan Operasional PT Alita Praya Mitra &amp; BAKTI Komdigi RI</div>
+                <div class="collab-meta">
+                    Periode Dataset: <b>{min_dt} – {max_dt}</b> &nbsp;|&nbsp;
+                    Fokus Laporan: <b>{html.escape(focus_badge_label)}</b> &nbsp;|&nbsp;
+                    Total Site Aktif: <b>{filtered_df['Site ID'].nunique()} Site</b>
+                </div>
+            </div>
+            <div class="collab-logo-box right">{bakti_logo_html}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     focus_site_sum = build_site_summary(focus_df)
 
@@ -607,7 +722,7 @@ with tab_prov:
         access_delta_str, access_delta_col = f"dari {len(focus_site_sum)} site aktif", "off"
         retain_delta_str, retain_delta_col = f"dari {len(focus_site_sum)} site aktif", "off"
 
-    # Row 2: 4 Equal SLA Scoreboards Across Full Width
+    # 4 Equal SLA Scoreboards Across Full Width
     sc1, sc2, sc3, sc4 = st.columns(4)
     with sc1:
         st.metric(
@@ -638,7 +753,7 @@ with tab_prov:
             delta_color=retain_delta_col,
         )
 
-    # Row 3: Symmetric 3-Column Core Body
+    # Symmetric 3-Column Core Body
     col_p_left, col_p_mid, col_p_right = st.columns([1.05, 1.15, 1.30])
 
     # LEFT COLUMN: Availability Bar (All Month / All Week) + History Site Down
@@ -889,7 +1004,7 @@ with tab_prov:
                 )
             st.markdown(render_worst_avail_html(worst_avail_tab1, height_px=448), unsafe_allow_html=True)
 
-    # Row 4: Synchronized & Aligned Bottom Trend Charts
+    # Bottom Trend Charts (CAPTURE END)
     if isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 2:
         t_start, t_end = trend_date_range[0], trend_date_range[1]
     elif isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 1:

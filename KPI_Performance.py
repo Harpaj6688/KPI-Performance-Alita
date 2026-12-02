@@ -364,7 +364,7 @@ with tab_site:
     with ctrl3:
         date_granularity = st.selectbox(
             "🗓️ Kategori Tanggal Grafik (Axis):",
-            ["Day", "Month", "Year"],
+            ["Day", "Week", "Month", "Year"],
             index=0,
             key="date_granularity_selector",
         )
@@ -430,10 +430,14 @@ with tab_site:
 
     st.markdown("")
 
-    # --- AGGREGATE BY DATE CATEGORY (DAY / MONTH / YEAR) ---
+    # --- AGGREGATE BY DATE CATEGORY (DAY / WEEK / MONTH / YEAR) ---
     if date_granularity == "Day":
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.floor("D")
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
+    elif date_granularity == "Week":
+        w_chart_period = site_df["Date_Parsed"].dt.to_period("W")
+        site_df["Time_Sort"] = w_chart_period.dt.start_time
+        site_df["Time_Label"] = w_chart_period.dt.start_time.dt.strftime("%Y-W%V (%d %b)")
     elif date_granularity == "Month":
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%b %Y")
@@ -546,7 +550,7 @@ with tab_site:
             paper_bgcolor="#FFFFFF",
             xaxis=dict(
                 title="",
-                tickangle=-90 if len(df_plot) > 15 else 0,
+                tickangle=-90 if len(df_plot) > 15 else (-35 if len(df_plot) > 6 else 0),
                 tickfont=dict(size=9, color="#64748B"),
                 showgrid=False,
             ),

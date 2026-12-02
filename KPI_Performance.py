@@ -141,7 +141,7 @@ st.markdown(
 
 
 # ---------------------------------------------------------
-# 2. OFFICIAL BRAND LOGOS (ALITA & BAKTI KOMDIGI)
+# 2. OFFICIAL BRAND LOGOS & FULL-HEIGHT REPORT CAPTURE
 # ---------------------------------------------------------
 def get_alita_logo_html() -> str:
     for path in ["alita2.png", "logo_alita.png", "assets/alita2.png", "assets/logo_alita.png"]:
@@ -188,7 +188,13 @@ def get_bakti_logo_html() -> str:
     """
 
 
-def render_capture_button(filename_tag: str):
+def render_capture_button(
+    filename_prefix: str,
+    filename_tag: str,
+    start_id: str,
+    end_id: str,
+):
+    safe_prefix = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in filename_prefix)
     safe_tag = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in filename_tag)
     components.html(
         f"""
@@ -276,39 +282,63 @@ def render_capture_button(filename_tag: str):
                     const pDoc = window.parent.document;
                     const h2c = await loadHtml2Canvas(pDoc);
 
-                    const startEl = pDoc.getElementById('report-capture-start');
-                    const endEl = pDoc.getElementById('report-capture-end');
+                    const startEl = pDoc.getElementById('{start_id}');
+                    const endEl = pDoc.getElementById('{end_id}');
 
                     if (!startEl || !endEl) {{
                         alert('Area report belum siap, silakan coba lagi.');
                         return;
                     }}
 
-                    const scrollX = window.parent.scrollX || 0;
-                    const scrollY = window.parent.scrollY || 0;
-                    const startRect = startEl.getBoundingClientRect();
-                    const endRect = endEl.getBoundingClientRect();
+                    // Use Streamlit's main scrollable block container so elements below viewport fold are never clipped
+                    const mainContainer =
+                        pDoc.querySelector('[data-testid="stMainBlockContainer"]') ||
+                        pDoc.querySelector('.block-container') ||
+                        pDoc.body;
 
-                    const cropX = Math.max(0, startRect.left + scrollX - 8);
-                    const cropY = Math.max(0, startRect.top + scrollY - 4);
-                    const cropW = Math.min(pDoc.documentElement.scrollWidth - cropX, startRect.width + 16);
-                    const cropH = Math.max(200, (endRect.bottom + scrollY) - cropY + 8);
+                    const cRect = mainContainer.getBoundingClientRect();
+                    const sRect = startEl.getBoundingClientRect();
+                    const eRect = endEl.getBoundingClientRect();
 
-                    const canvas = await h2c(pDoc.body, {{
+                    const relX = Math.max(0, sRect.left - cRect.left - 6);
+                    const relY = Math.max(0, sRect.top - cRect.top - 4);
+                    const cropW = Math.min(mainContainer.scrollWidth - relX, sRect.width + 12);
+                    const cropH = Math.max(200, (eRect.bottom - sRect.top) + 12);
+
+                    const canvas = await h2c(mainContainer, {{
                         scale: 2,
                         useCORS: true,
                         allowTaint: true,
                         backgroundColor: '#FFFFFF',
-                        x: cropX,
-                        y: cropY,
+                        x: relX,
+                        y: relY,
                         width: cropW,
                         height: cropH,
+                        scrollX: 0,
+                        scrollY: 0,
                         windowWidth: pDoc.documentElement.scrollWidth,
-                        windowHeight: pDoc.documentElement.scrollHeight
+                        windowHeight: mainContainer.scrollHeight + 400,
+                        onclone: function(clonedDoc) {{
+                            const selectors = [
+                                'html', 'body', '#root',
+                                '[data-testid="stApp"]',
+                                '[data-testid="stAppViewContainer"]',
+                                'section[data-testid="stMain"]',
+                                '[data-testid="stMainBlockContainer"]',
+                                '.main', '.block-container'
+                            ];
+                            selectors.forEach(sel => {{
+                                clonedDoc.querySelectorAll(sel).forEach(el => {{
+                                    el.style.overflow = 'visible';
+                                    el.style.height = 'auto';
+                                    el.style.maxHeight = 'none';
+                                }});
+                            }});
+                        }}
                     }});
 
                     const link = pDoc.createElement('a');
-                    link.download = 'SLA_KPI_Report_{safe_tag}.png';
+                    link.download = '{safe_prefix}_{safe_tag}.png';
                     link.href = canvas.toDataURL('image/png');
                     link.click();
                 }} catch (err) {{
@@ -433,7 +463,7 @@ def build_sun_sat_week_cols(dt_series: pd.Series):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v15"
+CACHE_VERSION = "v16"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -738,7 +768,7 @@ with tab_prov:
     min_d_prov = filtered_df["Date_Parsed"].min().date()
     max_d_prov = filtered_df["Date_Parsed"].max().date()
 
-    # TOP ROW (ABOVE HEADER): Compact Filter Controls + 1-Click Capture Button
+    # TOP ROW (ABOVE HEADER): Compact Filter Controls + 1-Click Full-Height Capture Button
     with st.container(border=True):
         f_col1, f_col2, f_col3, f_col4, f_col5 = st.columns([0.80, 1.45, 1.10, 0.85, 0.72])
         with f_col1:
@@ -831,7 +861,7 @@ with tab_prov:
                 key="prov_map_level",
             )
         with f_col5:
-            render_capture_button(file_tag)
+            render_capture_button("SLA_KPI_Report", file_tag, "report-capture-start", "report-capture-end")
 
     # Resolve shared date range for Bar Chart & Bottom Line Charts
     if isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 2:
@@ -846,7 +876,7 @@ with tab_prov:
         & (filtered_df["Date_Parsed"].dt.date <= t_end)
     ].copy()
 
-    # CAPTURE START ANCHOR
+    # CAPTURE START ANCHOR (TAB 1)
     st.markdown('<div id="report-capture-start"></div>', unsafe_allow_html=True)
 
     # OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
@@ -1180,7 +1210,7 @@ with tab_prov:
                 )
             st.markdown(render_worst_avail_html(worst_avail_tab1, height_px=448), unsafe_allow_html=True)
 
-    # Bottom Trend Charts
+    # Bottom Trend Charts (INCLUDED IN CAPTURE)
     prov_daily = (
         daily_scope_df.groupby(["Date_Parsed", "Provinsi"], as_index=False)
         .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
@@ -1286,7 +1316,7 @@ with tab_prov:
             )
             st.plotly_chart(fig_alita_line, use_container_width=True)
 
-    # CAPTURE END ANCHOR
+    # CAPTURE END ANCHOR (TAB 1)
     st.markdown('<div id="report-capture-end"></div>', unsafe_allow_html=True)
 
 
@@ -1297,7 +1327,7 @@ with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
     max_date_avail = filtered_df["Date_Parsed"].max().date()
 
-    ctrl1, ctrl2, ctrl3 = st.columns([1.2, 1.8, 1])
+    ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.15, 1.70, 0.95, 0.72])
 
     with ctrl1:
         date_range = st.date_input(
@@ -1357,9 +1387,15 @@ with tab_site:
             f"{meta_row['Kab/Kota']}, {meta_row['Provinsi']} | {meta_row['Satellite/MW Brand']} ({meta_row['Status']})"
         )
 
+    with ctrl4:
+        render_capture_button("Site_KPI_Report", chart_suffix, "site-capture-start", "site-capture-end")
+
     if site_df.empty:
         st.warning("Tidak ada data untuk site tersebut pada rentang tanggal yang dipilih.")
         st.stop()
+
+    # CAPTURE START ANCHOR (TAB 2: SCOPE BANNER -> 8 SCOREBOARDS -> 9 KPI CHARTS)
+    st.markdown('<div id="site-capture-start"></div>', unsafe_allow_html=True)
 
     st.info(f"**Scope Grafik KPI:** {scope_title}")
 
@@ -1546,6 +1582,9 @@ with tab_site:
         render_kpi_chart(ts_df, "UL_Thp_Plot", ul_thp_title, "line", y_fmt=".2f")
     with r3c3:
         render_kpi_chart(ts_df, "UL PRB (%)", f"Avg of UL PRB Utilization (%) - {chart_suffix}", "line", y_fmt=".2f")
+
+    # CAPTURE END ANCHOR (TAB 2)
+    st.markdown('<div id="site-capture-end"></div>', unsafe_allow_html=True)
 
     st.divider()
 

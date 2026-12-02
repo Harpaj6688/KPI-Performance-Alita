@@ -27,24 +27,11 @@ st.markdown(
         box-shadow: 0 1px 2px rgba(0,0,0,0.03);
     }
     div[data-testid="stMetricValue"] { font-size: 1.45rem; }
-    div[data-testid="stMetricLabel"] { font-size: 0.82rem; font-weight: 600; color: #475569; }
-    .panel-box {
-        background-color: #FFFFFF;
-        border: 1px solid #E2E8F0;
-        border-radius: 10px;
-        padding: 14px 16px;
-        margin-bottom: 12px;
-    }
+    div[data-testid="stMetricLabel"] { font-size: 0.80rem; font-weight: 600; color: #475569; }
     </style>
     """,
     unsafe_allow_html=True,
 )
-
-TABLEAU_20 = [
-    "#4E79A7", "#A0CBE8", "#F28E2B", "#FFBE7D",
-    "#59A14F", "#8CD17D", "#B6992D", "#F1CE63",
-    "#499894", "#86BCB6", "#E15759", "#FF9D9A",
-]
 
 # ---------------------------------------------------------
 # 2. DATA LOADER (CACHED PER FILE)
@@ -62,6 +49,7 @@ NEEDED_COLS = [
     "Retainability (%)", "Retainability Num", "Retainability Denum",
     "Payload DL (MB)", "Payload UL (MB)", "Traffic/Payload (MB)",
     "User Throughput DL (Mbps)", "User Throughput UL (Mbps)",
+    "Cell Throughput DL (Mbps)", "Cell Throughput UL (Mbps)",
     "DL PRB Utilization (%)", "UL PRB Utilization (%)",
     "Good CQI (%)", "Average Active User", "Max Active User",
 ]
@@ -142,7 +130,7 @@ kahar_list = sorted(df_year["Status Kahar"].dropna().unique().tolist())
 selected_kahar = st.sidebar.multiselect("Status Kahar", kahar_list, default=kahar_list)
 
 st.sidebar.divider()
-sla_threshold = st.sidebar.slider("Target SLA Availability (%)", 90.0, 99.5, 95.0, 0.5)
+sla_threshold = st.sidebar.slider("Baseline / Target SLA (%)", 90.0, 99.5, 95.0, 0.5)
 prb_threshold = st.sidebar.slider("Threshold High PRB Util (%)", 50.0, 95.0, 70.0, 5.0)
 
 filtered_df = df_year[
@@ -159,7 +147,7 @@ if filtered_df.empty:
     st.stop()
 
 # ---------------------------------------------------------
-# 4. SHARED AGGREGATIONS
+# 4. HEADER & SHARED AGGREGATIONS
 # ---------------------------------------------------------
 min_dt = filtered_df["Date_Parsed"].min().strftime("%d %b %Y")
 max_dt = filtered_df["Date_Parsed"].max().strftime("%d %b %Y")
@@ -171,7 +159,6 @@ st.caption(
     f"Penyedia MSS: **PT Alita Praya Mitra**"
 )
 
-# Macro weighted metrics
 total_avail_num = filtered_df["Availability Num"].sum()
 total_avail_den = filtered_df["Availability Denum"].sum()
 weighted_avail = (total_avail_num / total_avail_den * 100) if total_avail_den > 0 else 0.0
@@ -186,9 +173,7 @@ ret_den = filtered_df["Retainability Denum"].sum()
 weighted_retain = (ret_num / ret_den * 100) if ret_den > 0 else 0.0
 
 total_payload_tb = filtered_df["Traffic/Payload (MB)"].sum() / (1024 * 1024)
-total_payload_gb = filtered_df["Traffic/Payload (MB)"].sum() / 1024
 
-# Site-level aggregation
 site_summary = (
     filtered_df.groupby(
         ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
@@ -201,12 +186,9 @@ site_summary = (
         Retainability=("Retainability (%)", "mean"),
         Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
         DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
-        UL_Thp_Mbps=("User Throughput UL (Mbps)", "mean"),
         DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
-        UL_PRB_Util=("UL PRB Utilization (%)", "mean"),
         Good_CQI=("Good CQI (%)", "mean"),
         Avg_Active_User=("Average Active User", "mean"),
-        Max_Active_User=("Max Active User", "max"),
     )
 )
 site_summary["Availability (%)"] = (site_summary["Avail_Num"] / site_summary["Avail_Denum"] * 100).round(2)
@@ -219,7 +201,6 @@ site_summary["Good CQI (%)"] = site_summary["Good_CQI"].round(2)
 site_summary["Avg Users"] = site_summary["Avg_Active_User"].round(1)
 
 below_sla_count = int((site_summary["Availability (%)"] < sla_threshold).sum())
-high_prb_count = int((site_summary["DL PRB (%)"] >= prb_threshold).sum())
 
 # ---------------------------------------------------------
 # 5. MAIN NAVIGATION TABS
@@ -338,51 +319,82 @@ with tab_exec:
     )
 
 # =========================================================
-# TAB 2: SITE-LEVEL KPI MONITOR (RAN LIVE MONITOR STYLE)
+# TAB 2: SITE-LEVEL KPI MONITOR (9-GRID KPI + DATE GRANULARITY)
 # =========================================================
 with tab_site:
-    # --- 1. SITE SELECTOR BAR ---
-    site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
-        (site_summary["Site ID"] + " | " + site_summary["Site ID Opsel"] + " - " + site_summary["Site Name"]).tolist()
-    )
-    sel_col1, sel_col2 = st.columns([2, 1])
-    with sel_col1:
-        selected_site_label = st.selectbox(
-            "🎯 Pilih Site Level Drill-Down (atau tampilkan agregat seluruh site terfilter):",
-            site_options,
-            index=0,
-        )
-    with sel_col2:
-        trend_metric = st.selectbox(
-            "📊 Pilih Metrik Grafik Tren Harian:",
-            [
-                "Availability (%)",
-                "Accessibility (%)",
-                "Retainability (%)",
-                "Traffic/Payload (MB)",
-                "User Throughput DL (Mbps)",
-                "DL PRB Utilization (%)",
-                "Good CQI (%)",
-                "Average Active User",
-            ],
-            index=0,
+    # --- 1. TOP CONTROL BAR: DATE RANGE, SITE ID & DATE CATEGORY ---
+    min_date_avail = filtered_df["Date_Parsed"].min().date()
+    max_date_avail = filtered_df["Date_Parsed"].max().date()
+
+    ctrl1, ctrl2, ctrl3 = st.columns([1.2, 1.8, 1])
+
+    with ctrl1:
+        date_range = st.date_input(
+            "📅 Filter Tanggal (Start – End):",
+            value=(min_date_avail, max_date_avail),
+            min_value=min_date_avail,
+            max_value=max_date_avail,
+            key="site_date_range",
         )
 
+    with ctrl2:
+        site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
+            (site_summary["Site ID"] + " | " + site_summary["Site ID Opsel"] + " - " + site_summary["Site Name"]).tolist()
+        )
+        selected_site_label = st.selectbox(
+            "🎯 Pilih Site ID:",
+            site_options,
+            index=0,
+            key="site_id_selector",
+        )
+
+    with ctrl3:
+        date_granularity = st.selectbox(
+            "🗓️ Kategori Tanggal (Axis):",
+            ["Day", "Month", "Year"],
+            index=0,
+            key="date_granularity_selector",
+        )
+
+    # Apply Date Range filter
+    if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
+        start_d, end_d = date_range[0], date_range[1]
+    elif isinstance(date_range, (tuple, list)) and len(date_range) == 1:
+        start_d = end_d = date_range[0]
+    else:
+        start_d = end_d = date_range
+
+    date_filtered_df = filtered_df[
+        (filtered_df["Date_Parsed"].dt.date >= start_d)
+        & (filtered_df["Date_Parsed"].dt.date <= end_d)
+    ].copy()
+
+    if date_filtered_df.empty:
+        st.warning("Tidak ada data pada rentang tanggal yang dipilih.")
+        st.stop()
+
+    # Apply Site ID filter
     if selected_site_label == "ALL SITES (Aggregate Terfilter)":
-        site_df = filtered_df.copy()
-        scope_title = f"Agregat {filtered_df['Site ID'].nunique()} Site Terfilter"
+        site_df = date_filtered_df.copy()
+        chart_suffix = "ALL SITES"
+        scope_title = f"Agregat {site_df['Site ID'].nunique()} Site Terfilter ({start_d.strftime('%d %b %Y')} – {end_d.strftime('%d %b %Y')})"
     else:
         chosen_site_id = selected_site_label.split(" | ")[0].strip()
-        site_df = filtered_df[filtered_df["Site ID"] == chosen_site_id].copy()
+        site_df = date_filtered_df[date_filtered_df["Site ID"] == chosen_site_id].copy()
+        chart_suffix = chosen_site_id
         meta_row = site_summary[site_summary["Site ID"] == chosen_site_id].iloc[0]
         scope_title = (
             f"{meta_row['Site ID']} ({meta_row['Site ID Opsel']}) — {meta_row['Site Name']} | "
             f"{meta_row['Kab/Kota']}, {meta_row['Provinsi']} | {meta_row['Satellite/MW Brand']} ({meta_row['Status']})"
         )
 
+    if site_df.empty:
+        st.warning("Tidak ada data untuk site tersebut pada rentang tanggal yang dipilih.")
+        st.stop()
+
     st.info(f"**Scope Aktif:** {scope_title}")
 
-    # --- 2. TOP 9 COMPACT RAN KPI SCOREBOARD CARDS ---
+    # --- 2. TOP 8 COMPACT KPI SCOREBOARDS (WITHOUT SLA ALERT) ---
     s_avail = (site_df["Availability Num"].sum() / max(site_df["Availability Denum"].sum(), 1)) * 100
     s_rrc = site_df["RRC Setup SR Num"].sum() / max(site_df["RRC Setup SR Denum"].sum(), 1)
     s_erab = site_df["ERAB Setup SR Num"].sum() / max(site_df["ERAB Setup SR Denum"].sum(), 1)
@@ -395,7 +407,7 @@ with tab_site:
     s_cqi = site_df["Good CQI (%)"].mean()
     s_users = site_df["Average Active User"].mean()
 
-    k1, k2, k3, k4, k5, k6, k7, k8, k9 = st.columns(9)
+    k1, k2, k3, k4, k5, k6, k7, k8 = st.columns(8)
     k1.metric("4G AVAIL", f"{s_avail:.2f}%")
     k2.metric("ACCESS SR", f"{s_access:.2f}%")
     k3.metric("RETAIN SR", f"{s_retain:.2f}%")
@@ -404,179 +416,213 @@ with tab_site:
     k6.metric("DL PRB UTIL", f"{s_dl_prb:.1f}%")
     k7.metric("GOOD CQI", f"{s_cqi:.1f}%")
     k8.metric("AVG USERS", f"{s_users:.1f}")
-    k9.metric("SLA ALERT", f"{below_sla_count} Site")
 
     st.markdown("")
 
-    # --- 3. MIDDLE ROW: DAILY KPI TREND & TRAFFIC/USER DYNAMICS ---
-    m_left, m_right = st.columns(2)
+    # --- 3. AGGREGATE BY DATE CATEGORY (DAY / MONTH / YEAR) ---
+    if date_granularity == "Day":
+        site_df["Time_Sort"] = site_df["Date_Parsed"].dt.floor("D")
+        site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
+    elif date_granularity == "Month":
+        site_df["Time_Sort"] = site_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
+        site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%b %Y")
+    else:  # Year
+        site_df["Time_Sort"] = site_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
+        site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%Y")
 
-    with m_left:
-        st.markdown(f"**📈 Daily KPI Trend — {trend_metric}**")
-        if trend_metric == "Availability (%)":
-            daily_kpi = (
-                site_df.groupby("Date_Parsed", as_index=False)
-                .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
-                .sort_values("Date_Parsed")
-            )
-            daily_kpi["Val"] = (daily_kpi["Num"] / daily_kpi["Den"] * 100).round(2)
-        elif trend_metric == "Traffic/Payload (MB)":
-            daily_kpi = (
-                site_df.groupby("Date_Parsed", as_index=False)[trend_metric]
-                .sum()
-                .rename(columns={trend_metric: "Val"})
-                .sort_values("Date_Parsed")
+    ts_df = (
+        site_df.groupby(["Time_Sort", "Time_Label"], as_index=False)
+        .agg(
+            Avail_Num=("Availability Num", "sum"),
+            Avail_Den=("Availability Denum", "sum"),
+            RRC_Num=("RRC Setup SR Num", "sum"),
+            RRC_Den=("RRC Setup SR Denum", "sum"),
+            ERAB_Num=("ERAB Setup SR Num", "sum"),
+            ERAB_Den=("ERAB Setup SR Denum", "sum"),
+            S1_Num=("S1 Signaling SR Num", "sum"),
+            S1_Den=("S1 Signaling SR Denum", "sum"),
+            Ret_Num=("Retainability Num", "sum"),
+            Ret_Den=("Retainability Denum", "sum"),
+            Max_Active_User=("Max Active User", "max"),
+            Total_Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
+            DL_PRB=("DL PRB Utilization (%)", "mean"),
+            Cell_DL_Thp=("Cell Throughput DL (Mbps)", "mean"),
+            Cell_UL_Thp=("Cell Throughput UL (Mbps)", "mean"),
+            UL_PRB=("UL PRB Utilization (%)", "mean"),
+        )
+        .sort_values("Time_Sort")
+    )
+
+    ts_df["Availability (%)"] = (ts_df["Avail_Num"] / ts_df["Avail_Den"].replace(0, pd.NA) * 100).round(2)
+    rrc_t = ts_df["RRC_Num"] / ts_df["RRC_Den"].replace(0, pd.NA)
+    erab_t = ts_df["ERAB_Num"] / ts_df["ERAB_Den"].replace(0, pd.NA)
+    s1_t = ts_df["S1_Num"] / ts_df["S1_Den"].replace(0, pd.NA)
+    ts_df["Accessibility (%)"] = (rrc_t * erab_t * s1_t * 100).round(3)
+    ts_df["Retainability (%)"] = (ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, pd.NA) * 100).round(3)
+    ts_df["Total Payload (GB)"] = ts_df["Total_Payload_GB"].round(2)
+    ts_df["DL PRB (%)"] = ts_df["DL_PRB"].round(2)
+    ts_df["Cell DL Thp (Mbps)"] = ts_df["Cell_DL_Thp"].round(2)
+    ts_df["Cell UL Thp (Mbps)"] = ts_df["Cell_UL_Thp"].round(2)
+    ts_df["UL PRB (%)"] = ts_df["UL_PRB"].round(2)
+
+    # Helper to render clean Tableau-like KPI card chart
+    def render_kpi_chart(df_plot, y_col, title_text, chart_type="line", baseline=None, y_fmt=".2f"):
+        fig = go.Figure()
+        if chart_type == "area":
+            fig.add_trace(
+                go.Scatter(
+                    x=df_plot["Time_Label"],
+                    y=df_plot[y_col],
+                    mode="lines",
+                    fill="tozeroy",
+                    line=dict(color="#6B8EAE", width=1.8),
+                    fillcolor="rgba(107, 142, 174, 0.45)",
+                    hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}}</b><extra></extra>",
+                )
             )
         else:
-            daily_kpi = (
-                site_df.groupby("Date_Parsed", as_index=False)[trend_metric]
-                .mean()
-                .rename(columns={trend_metric: "Val"})
-                .sort_values("Date_Parsed")
+            fig.add_trace(
+                go.Scatter(
+                    x=df_plot["Time_Label"],
+                    y=df_plot[y_col],
+                    mode="lines+markers" if len(df_plot) <= 35 else "lines",
+                    line=dict(color="#3B6998", width=2.2),
+                    marker=dict(size=5, color="#3B6998"),
+                    hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}}</b><extra></extra>",
+                )
             )
 
-        fig_daily = px.line(
-            daily_kpi,
-            x="Date_Parsed",
-            y="Val",
-            markers=True,
-            color_discrete_sequence=["#4E79A7"],
-        )
-        if trend_metric == "Availability (%)":
-            fig_daily.add_hline(y=sla_threshold, line_dash="dash", line_color="#E15759")
-        fig_daily.update_layout(
-            height=300,
-            margin=dict(l=10, r=10, t=15, b=10),
-            xaxis_title="",
-            yaxis_title=trend_metric,
-            plot_bgcolor="white",
-        )
-        st.plotly_chart(fig_daily, use_container_width=True)
+        if baseline is not None:
+            fig.add_hline(
+                y=baseline,
+                line_color="#E15759",
+                line_width=1.5,
+                annotation_text=f"Baseline ({baseline:.0f}%)",
+                annotation_position="top left",
+                annotation_font=dict(size=10, color="#64748B"),
+            )
 
-    with m_right:
-        st.markdown("**📊 Daily Payload (DL vs UL) & Active Users**")
-        daily_traf = (
-            site_df.groupby("Date_Parsed", as_index=False)
-            .agg(
-                DL_GB=("Payload DL (MB)", lambda x: x.sum() / 1024),
-                UL_GB=("Payload UL (MB)", lambda x: x.sum() / 1024),
-                Active_Users=("Average Active User", "mean"),
-            )
-            .sort_values("Date_Parsed")
+        fig.update_layout(
+            title=dict(text=title_text, font=dict(size=13, color="#1E293B"), x=0.5, xanchor="center"),
+            height=245,
+            margin=dict(l=35, r=15, t=36, b=45),
+            plot_bgcolor="#FFFFFF",
+            paper_bgcolor="#FFFFFF",
+            xaxis=dict(
+                title="",
+                tickangle=-90 if len(df_plot) > 15 else 0,
+                tickfont=dict(size=9, color="#64748B"),
+                showgrid=False,
+            ),
+            yaxis=dict(
+                title="",
+                tickfont=dict(size=10, color="#64748B"),
+                gridcolor="#F1F5F9",
+            ),
+            showlegend=False,
         )
+        with st.container(border=True):
+            st.plotly_chart(fig, use_container_width=True)
 
-        fig_traf = go.Figure()
-        fig_traf.add_trace(
-            go.Bar(
-                x=daily_traf["Date_Parsed"],
-                y=daily_traf["DL_GB"],
-                name="Payload DL (GB)",
-                marker_color="#4E79A7",
-            )
-        )
-        fig_traf.add_trace(
-            go.Bar(
-                x=daily_traf["Date_Parsed"],
-                y=daily_traf["UL_GB"],
-                name="Payload UL (GB)",
-                marker_color="#A0CBE8",
-            )
-        )
-        fig_traf.add_trace(
-            go.Scatter(
-                x=daily_traf["Date_Parsed"],
-                y=daily_traf["Active_Users"],
-                name="Avg Active User",
-                yaxis="y2",
-                mode="lines",
-                line=dict(color="#F28E2B", width=2.5),
-            )
-        )
-        fig_traf.update_layout(
-            barmode="stack",
-            height=300,
-            margin=dict(l=10, r=10, t=15, b=10),
-            xaxis_title="",
-            yaxis=dict(title="Payload (GB)"),
-            yaxis2=dict(title="Avg Users", overlaying="y", side="right", showgrid=False),
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            plot_bgcolor="white",
-        )
-        st.plotly_chart(fig_traf, use_container_width=True)
+    # --- 4. 3x3 GRID OF 9 KPI CHARTS (MATCHING REFERENCE CAPTURE) ---
+    # Row 1: Availability, Accessibility, Retainability (with Baseline)
+    r1c1, r1c2, r1c3 = st.columns(3)
+    with r1c1:
+        render_kpi_chart(ts_df, "Availability (%)", f"Avg of Availability (%) - {chart_suffix}", "line", baseline=sla_threshold, y_fmt=".2f")
+    with r1c2:
+        render_kpi_chart(ts_df, "Accessibility (%)", f"Avg of Accessibility (%) - {chart_suffix}", "line", baseline=sla_threshold, y_fmt=".3f")
+    with r1c3:
+        render_kpi_chart(ts_df, "Retainability (%)", f"Avg of Retainability (%) - {chart_suffix}", "line", baseline=sla_threshold, y_fmt=".3f")
+
+    # Row 2: Max Active User (Area), Total Payload GB (Area), DL PRB Utilization (Line)
+    r2c1, r2c2, r2c3 = st.columns(3)
+    with r2c1:
+        render_kpi_chart(ts_df, "Max_Active_User", f"Max Active User - {chart_suffix}", "area", y_fmt=",.0f")
+    with r2c2:
+        render_kpi_chart(ts_df, "Total Payload (GB)", f"Total Payload (GB) - {chart_suffix}", "area", y_fmt=",.2f")
+    with r2c3:
+        render_kpi_chart(ts_df, "DL PRB (%)", f"Avg of DL PRB Utilization (%) - {chart_suffix}", "line", y_fmt=".2f")
+
+    # Row 3: Cell DL Thp, Cell UL Thp, UL PRB Utilization
+    r3c1, r3c2, r3c3 = st.columns(3)
+    with r3c1:
+        render_kpi_chart(ts_df, "Cell DL Thp (Mbps)", f"Avg of Cell DL Thp (Mbps) - {chart_suffix}", "line", y_fmt=".2f")
+    with r3c2:
+        render_kpi_chart(ts_df, "Cell UL Thp (Mbps)", f"Avg of Cell UL Thp (Mbps) - {chart_suffix}", "line", y_fmt=".2f")
+    with r3c3:
+        render_kpi_chart(ts_df, "UL PRB (%)", f"Avg of UL PRB Utilization (%) - {chart_suffix}", "line", y_fmt=".2f")
 
     st.divider()
 
-    # --- 4. TOP SITES RANKING & SATELLITE BRAND DISTRIBUTION ---
-    r_left, r_right = st.columns([1.45, 1])
-
-    with r_left:
-        top_head1, top_head2 = st.columns([2, 1])
-        with top_head1:
-            st.markdown("**🏆 Top 15 Sites Ranking**")
-        with top_head2:
-            rank_by = st.selectbox(
-                "Urutkan Top Site berdasarkan:",
-                ["Payload (GB)", "DL PRB (%)", "DL Thp (Mbps)", "Avg Users", "Good CQI (%)"],
-                label_visibility="collapsed",
-            )
-
-        top_sites = site_summary.nlargest(15, rank_by).copy()
-        top_sites["Label"] = top_sites["Site ID"] + " (" + top_sites["Site Name"].str[:14] + ")"
-
-        fig_top = px.bar(
-            top_sites,
-            x="Label",
-            y=rank_by,
-            text=rank_by,
-            color_discrete_sequence=["#4E79A7"],
+    # --- 5. TOP 15 SITES RANKING (FULL WIDTH, NO TREEMAP) ---
+    top_head1, top_head2 = st.columns([3, 1])
+    with top_head1:
+        st.subheader("🏆 Top 15 Sites Ranking")
+    with top_head2:
+        rank_by = st.selectbox(
+            "Urutkan Top 15 berdasarkan:",
+            ["Payload (GB)", "DL PRB (%)", "DL Thp (Mbps)", "Avg Users", "Good CQI (%)"],
+            label_visibility="collapsed",
+            key="top15_rank_metric",
         )
-        fig_top.update_traces(texttemplate="%{text:.1f}", textposition="outside")
-        fig_top.update_layout(
-            height=330,
-            margin=dict(l=10, r=10, t=25, b=10),
-            xaxis_title="",
-            yaxis_title=rank_by,
-            xaxis_tickangle=-35,
-            plot_bgcolor="white",
-        )
-        st.plotly_chart(fig_top, use_container_width=True)
 
-    with r_right:
-        st.markdown("**🛰️ Distribusi Payload & Availability per Satellite/MW Brand**")
-        sat_summary = (
-            filtered_df.groupby("Satellite/MW Brand", as_index=False)
-            .agg(
-                Total_Site=("Site ID", "nunique"),
-                Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
-                Num=("Availability Num", "sum"),
-                Den=("Availability Denum", "sum"),
-            )
+    # Recalculate site summary within selected date range for Top 15 & Watchlists
+    date_site_summary = (
+        date_filtered_df.groupby(
+            ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
+            as_index=False,
         )
-        sat_summary["Availability (%)"] = (sat_summary["Num"] / sat_summary["Den"] * 100).round(2)
+        .agg(
+            Avail_Num=("Availability Num", "sum"),
+            Avail_Denum=("Availability Denum", "sum"),
+            Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
+            DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
+            DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
+            Good_CQI=("Good CQI (%)", "mean"),
+            Avg_Active_User=("Average Active User", "mean"),
+        )
+    )
+    date_site_summary["Availability (%)"] = (date_site_summary["Avail_Num"] / date_site_summary["Avail_Denum"] * 100).round(2)
+    date_site_summary["Payload (GB)"] = date_site_summary["Payload_GB"].round(2)
+    date_site_summary["DL Thp (Mbps)"] = date_site_summary["DL_Thp_Mbps"].round(2)
+    date_site_summary["DL PRB (%)"] = date_site_summary["DL_PRB_Util"].round(2)
+    date_site_summary["Good CQI (%)"] = date_site_summary["Good_CQI"].round(2)
+    date_site_summary["Avg Users"] = date_site_summary["Avg_Active_User"].round(1)
 
-        fig_sat = px.treemap(
-            sat_summary,
-            path=["Satellite/MW Brand"],
-            values="Payload_GB",
-            color="Availability (%)",
-            color_continuous_scale=["#E15759", "#F1CE63", "#59A14F"],
-            range_color=[90, 100],
-            hover_data={"Total_Site": True, "Payload_GB": ":,.1f", "Availability (%)": ":.2f"},
-        )
-        fig_sat.update_layout(height=330, margin=dict(l=10, r=10, t=25, b=10))
-        st.plotly_chart(fig_sat, use_container_width=True)
+    top_sites = date_site_summary.nlargest(15, rank_by).copy()
+    top_sites["Label"] = top_sites["Site ID"] + " (" + top_sites["Site Name"].str[:16] + ")"
+
+    fig_top = px.bar(
+        top_sites,
+        x="Label",
+        y=rank_by,
+        text=rank_by,
+        color_discrete_sequence=["#4E79A7"],
+    )
+    fig_top.update_traces(texttemplate="%{text:,.1f}", textposition="outside")
+    fig_top.update_layout(
+        height=350,
+        margin=dict(l=10, r=10, t=30, b=10),
+        xaxis_title="",
+        yaxis_title=rank_by,
+        xaxis_tickangle=-25,
+        plot_bgcolor="white",
+    )
+    st.plotly_chart(fig_top, use_container_width=True)
 
     st.divider()
 
-    # --- 5. BOTTOM DUAL WATCHLIST TABLES (WORST AVAILABILITY & HIGH PRB) ---
+    # --- 6. BOTTOM DUAL WATCHLIST TABLES ---
     w_left, w_right = st.columns(2)
+    date_below_sla = int((date_site_summary["Availability (%)"] < sla_threshold).sum())
+    date_high_prb = int((date_site_summary["DL PRB (%)"] >= prb_threshold).sum())
 
     with w_left:
         h1, h2 = st.columns([3, 1])
         with h1:
-            st.markdown(f"**🚨 Worst Availability Sites (`< {sla_threshold:.1f}% SLA`: {below_sla_count} Site)**")
+            st.markdown(f"**🚨 Worst Availability Sites (`< {sla_threshold:.1f}% SLA`: {date_below_sla} Site)**")
         with h2:
-            worst_avail_df = site_summary.sort_values("Availability (%)", ascending=True).copy()
+            worst_avail_df = date_site_summary.sort_values("Availability (%)", ascending=True).copy()
             st.download_button(
                 "⬇️ CSV",
                 data=worst_avail_df.to_csv(index=False).encode("utf-8"),
@@ -590,7 +636,7 @@ with tab_site:
                 ["Site ID", "Site Name", "Kab/Kota", "Availability (%)", "Payload (GB)", "DL Thp (Mbps)"]
             ].head(20),
             use_container_width=True,
-            height=380,
+            height=360,
             hide_index=True,
             column_config={
                 "Availability (%)": st.column_config.ProgressColumn(
@@ -602,9 +648,9 @@ with tab_site:
     with w_right:
         h3, h4 = st.columns([3, 1])
         with h3:
-            st.markdown(f"**🔥 High DL PRB Utilization Sites (`>= {prb_threshold:.0f}%`: {high_prb_count} Site)**")
+            st.markdown(f"**🔥 High DL PRB Utilization Sites (`>= {prb_threshold:.0f}%`: {date_high_prb} Site)**")
         with h4:
-            high_prb_df = site_summary.sort_values("DL PRB (%)", ascending=False).copy()
+            high_prb_df = date_site_summary.sort_values("DL PRB (%)", ascending=False).copy()
             st.download_button(
                 "⬇️ CSV",
                 data=high_prb_df.to_csv(index=False).encode("utf-8"),
@@ -618,7 +664,7 @@ with tab_site:
                 ["Site ID", "Site Name", "DL PRB (%)", "Avg Users", "DL Thp (Mbps)", "Availability (%)"]
             ].head(20),
             use_container_width=True,
-            height=380,
+            height=360,
             hide_index=True,
             column_config={
                 "DL PRB (%)": st.column_config.ProgressColumn(

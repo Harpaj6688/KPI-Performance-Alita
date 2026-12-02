@@ -50,12 +50,12 @@ st.markdown(
         display: flex;
         align-items: center;
         justify-content: space-between;
-        background: linear-gradient(90deg, #F8FAFC 0%, #EFF6FF 50%, #F8FAFC 100%);
+        background: linear-gradient(90deg, #FFFFFF 0%, #F8FAFC 50%, #FFFFFF 100%);
         border: 1px solid #CBD5E1;
-        border-left: 5px solid #1D4ED8;
-        border-right: 5px solid #0284C7;
+        border-left: 5px solid #F37021;
+        border-right: 5px solid #1B3281;
         border-radius: 10px;
-        padding: 10px 18px;
+        padding: 10px 20px;
         margin-top: 2px;
         margin-bottom: 4px;
         box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
@@ -63,8 +63,7 @@ st.markdown(
     .collab-logo-box {
         display: flex;
         align-items: center;
-        gap: 10px;
-        min-width: 185px;
+        min-width: 175px;
     }
     .collab-logo-box.right {
         justify-content: flex-end;
@@ -72,7 +71,7 @@ st.markdown(
     .collab-center {
         text-align: center;
         flex: 1;
-        padding: 0 12px;
+        padding: 0 14px;
     }
     .collab-title {
         font-size: 1.38rem;
@@ -83,15 +82,15 @@ st.markdown(
         margin: 0;
     }
     .collab-subtitle {
-        font-size: 0.80rem;
+        font-size: 0.82rem;
         font-weight: 600;
-        color: #1E40AF;
+        color: #1B3281;
         margin-top: 3px;
     }
     .collab-meta {
-        font-size: 0.72rem;
+        font-size: 0.75rem;
         color: #475569;
-        margin-top: 2px;
+        margin-top: 3px;
     }
 
     /* Compact High-Density HTML Tables for 1-View SLA Monitoring */
@@ -154,50 +153,62 @@ st.markdown(
 
 
 # ---------------------------------------------------------
-# 2. BRAND LOGOS HELPER (AUTO-LOAD LOCAL PNG OR VECTOR SVG)
+# 2. OFFICIAL BRAND LOGOS (ALITA & BAKTI KOMDIGI)
 # ---------------------------------------------------------
 def get_alita_logo_html() -> str:
-    for path in ["logo_alita.png", "assets/logo_alita.png", "Data_KPI/logo_alita.png"]:
+    for path in ["alita2.png", "logo_alita.png", "assets/alita2.png", "assets/logo_alita.png"]:
         if os.path.exists(path):
             with open(path, "rb") as f:
                 b64 = base64.b64encode(f.read()).decode("utf-8")
-            return f"<img src='data:image/png;base64,{b64}' style='height:42px;object-fit:contain;' alt='PT Alita Praya Mitra'/>"
+            return f"<img src='data:image/png;base64,{b64}' style='height:44px;object-fit:contain;' alt='PT Alita Praya Mitra'/>"
 
+    # Exact geometric vector recreation of the official 'alita' logo
     return """
-    <div style="display:flex;align-items:center;gap:9px;">
-        <svg width="40" height="40" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="48" height="48" rx="10" fill="#1E3A8A"/>
-            <path d="M24 9L37 38H30.5L27.8 31.5H20.2L17.5 38H11L24 9Z" fill="#FFFFFF"/>
-            <path d="M24 17.5L21.6 25.5H26.4L24 17.5Z" fill="#38BDF8"/>
-            <circle cx="36" cy="12" r="3.5" fill="#38BDF8"/>
+    <div style="display:flex;flex-direction:column;align-items:flex-start;">
+        <svg width="132" height="40" viewBox="0 0 264 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- 'a' -->
+            <path d="M12 26H46C55.9 26 62 31.8 62 41.5V76H24C12.5 76 6 70.2 6 60.5C6 51.2 12.8 45.8 24.5 45.8H48V42C48 37.8 45.2 35.8 40 35.8H12V26ZM48 54.5H26.5C21.2 54.5 18.8 56.6 18.8 60.4C18.8 64.2 21.4 66.2 26.8 66.2H48V54.5Z" fill="#58595B"/>
+            <!-- 'l' -->
+            <rect x="75" y="4" width="14" height="72" fill="#58595B"/>
+            <!-- 'i' orange triangle dot + angled stem -->
+            <polygon points="103,4 119,4 119,20" fill="#F37021"/>
+            <polygon points="105,36 119,23 119,76 105,76" fill="#58595B"/>
+            <!-- 't' -->
+            <path d="M142 11H156V26H172V36H156V59.5C156 64.2 158.4 66 163.5 66H172V76H160.5C148.2 76 142 70.4 142 58.8V36H131V26H142V11Z" fill="#58595B"/>
+            <!-- 'a' -->
+            <path d="M188 26H222C231.9 26 238 31.8 238 41.5V76H200C188.5 76 182 70.2 182 60.5C182 51.2 188.8 45.8 200.5 45.8H224V42C224 37.8 221.2 35.8 216 35.8H188V26ZM224 54.5H202.5C197.2 54.5 194.8 56.6 194.8 60.4C194.8 64.2 197.4 66.2 202.8 66.2H224V54.5Z" fill="#58595B"/>
         </svg>
-        <div style="line-height:1.1;text-align:left;">
-            <div style="font-size:0.98rem;font-weight:800;color:#1E3A8A;letter-spacing:0.6px;">ALITA</div>
-            <div style="font-size:0.65rem;font-weight:600;color:#475569;">PT Alita Praya Mitra</div>
-        </div>
     </div>
     """
 
 
 def get_bakti_logo_html() -> str:
-    for path in ["logo_bakti.png", "assets/logo_bakti.png", "Data_KPI/logo_bakti.png"]:
+    for path in ["logo_bakti.png", "bakti_komdigi.png", "assets/logo_bakti.png"]:
         if os.path.exists(path):
             with open(path, "rb") as f:
                 b64 = base64.b64encode(f.read()).decode("utf-8")
-            return f"<img src='data:image/png;base64,{b64}' style='height:42px;object-fit:contain;' alt='BAKTI Komdigi'/>"
+            return f"<img src='data:image/png;base64,{b64}' style='height:48px;object-fit:contain;' alt='BAKTI Komdigi'/>"
 
+    # Exact vector recreation of the official 'BAKTI KOMDIGI' logo
     return """
-    <div style="display:flex;align-items:center;gap:9px;">
-        <div style="line-height:1.1;text-align:right;">
-            <div style="font-size:0.95rem;font-weight:800;color:#0369A1;letter-spacing:0.5px;">BAKTI</div>
-            <div style="font-size:0.65rem;font-weight:700;color:#0284C7;letter-spacing:0.4px;">KOMDIGI RI</div>
-        </div>
-        <svg width="40" height="40" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="48" height="48" rx="10" fill="#0369A1"/>
-            <circle cx="24" cy="24" r="13" stroke="#7DD3FC" stroke-width="2.2" stroke-dasharray="4 2"/>
-            <path d="M15 27C18 20 30 20 33 27" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
-            <path d="M19 31C21 26.5 27 26.5 29 31" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round"/>
-            <circle cx="24" cy="17" r="3.2" fill="#FACC15"/>
+    <div style="display:flex;align-items:center;">
+        <svg width="138" height="48" viewBox="0 0 276 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- Signal arcs above 'A' -->
+            <path d="M98 28A14 14 0 0 1 112 14" stroke="#1B3281" stroke-width="4.2" fill="none"/>
+            <path d="M76 28A22 22 0 0 1 120 28" stroke="#C82027" stroke-width="4.2" fill="none"/>
+            <path d="M98 6A28 28 0 0 1 126 28" stroke="#1B3281" stroke-width="4.2" fill="none"/>
+            <!-- 'B' -->
+            <path d="M18 28H46C55.5 28 61 32.5 61 39.5C61 44.2 58.2 47.4 53.5 48.8C59.2 50.2 62.5 54 62.5 59.5C62.5 67.2 56.2 72 46.2 72H18V28ZM31 45H43.5C47.5 45 49.8 43.3 49.8 40.3C49.8 37.3 47.5 35.8 43.5 35.8H31V45ZM31 63.8H44.5C48.8 63.8 51.2 62 51.2 58.8C51.2 55.6 48.6 53.8 44.2 53.8H31V63.8Z" fill="#1B3281"/>
+            <!-- Red Chevron 'A' -->
+            <polygon points="98,27 123,72 110,72 98,49 86,72 73,72" fill="#C82027"/>
+            <!-- 'K' -->
+            <polygon points="134,28 147,28 147,47 167,28 182,28 160,48 184,72 168,72 147,51 147,72 134,72" fill="#1B3281"/>
+            <!-- 'T' -->
+            <polygon points="184,28 228,28 228,37.5 212.5,37.5 212.5,72 199.5,72 199.5,37.5 184,37.5" fill="#1B3281"/>
+            <!-- 'I' -->
+            <rect x="238" y="28" width="13" height="44" fill="#1B3281"/>
+            <!-- 'KOMDIGI' -->
+            <text x="135" y="92" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="22.5" font-weight="500" letter-spacing="5.5" fill="#1B3281">KOMDIGI</text>
         </svg>
     </div>
     """
@@ -290,7 +301,7 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v10"
+CACHE_VERSION = "v11"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -414,8 +425,6 @@ if filtered_df.empty:
 # ---------------------------------------------------------
 # 6. SHARED HELPER FUNCTIONS
 # ---------------------------------------------------------
-min_dt = filtered_df["Date_Parsed"].min().strftime("%d %b %Y")
-max_dt = filtered_df["Date_Parsed"].max().strftime("%d %b %Y")
 nan_val = float("nan")
 
 
@@ -678,6 +687,7 @@ with tab_prov:
     # CAPTURE START: OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
     alita_logo_html = get_alita_logo_html()
     bakti_logo_html = get_bakti_logo_html()
+    active_sites_focus = focus_df["Site ID"].nunique()
     st.markdown(
         f"""
         <div class="collab-banner">
@@ -686,9 +696,8 @@ with tab_prov:
                 <div class="collab-title">DASHBOARD MONITORING SLA &amp; KPI NETWORK — PAKET 6</div>
                 <div class="collab-subtitle">Kemitraan Operasional PT Alita Praya Mitra &amp; BAKTI Komdigi RI</div>
                 <div class="collab-meta">
-                    Periode Dataset: <b>{min_dt} – {max_dt}</b> &nbsp;|&nbsp;
-                    Fokus Laporan: <b>{html.escape(focus_badge_label)}</b> &nbsp;|&nbsp;
-                    Total Site Aktif: <b>{filtered_df['Site ID'].nunique()} Site</b>
+                    Periode Laporan: <b>{html.escape(focus_badge_label)}</b> &nbsp;|&nbsp;
+                    Total Site Aktif: <b>{active_sites_focus} Site</b>
                 </div>
             </div>
             <div class="collab-logo-box right">{bakti_logo_html}</div>

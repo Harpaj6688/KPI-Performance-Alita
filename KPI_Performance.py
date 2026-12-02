@@ -132,20 +132,6 @@ st.markdown(
     .sla-tbl tbody tr:hover {
         background-color: #F8FAFC;
     }
-    .avail-bar-bg {
-        display: inline-block;
-        width: 44px;
-        height: 6px;
-        background: #E2E8F0;
-        border-radius: 3px;
-        vertical-align: middle;
-        margin-right: 5px;
-        overflow: hidden;
-    }
-    .avail-bar-fill {
-        height: 100%;
-        border-radius: 3px;
-    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -283,11 +269,31 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
     return PROV_COORDS.get(prov_name, (0.0, 114.0))
 
 
+def build_sun_sat_week_cols(dt_series: pd.Series):
+    """Sunday - Saturday weekly period builder."""
+    w_per = dt_series.dt.to_period("W-SAT")
+    w_start = w_per.dt.start_time  # Sunday
+    w_end = w_per.dt.end_time      # Saturday
+    # Align week code with Monday-anchored ISO week so Sun 22 Nov - Sat 28 Nov = W48
+    w_code = (w_start + pd.Timedelta(days=1)).dt.strftime("W%V")
+    w_year = (w_start + pd.Timedelta(days=1)).dt.strftime("%G")
+    w_label = (
+        w_year
+        + "-"
+        + w_code
+        + " ("
+        + w_start.dt.strftime("%d %b")
+        + "–"
+        + w_end.dt.strftime("%d %b)")
+    )
+    return w_per, w_start, w_code, w_label
+
+
 # ---------------------------------------------------------
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v12"
+CACHE_VERSION = "v13"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -321,15 +327,10 @@ def load_single_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
     df["Month_Period"] = df["Date_Parsed"].dt.to_period("M")
     df["Month_Label"] = df["Date_Parsed"].dt.strftime("%b %Y")
 
-    w_per = df["Date_Parsed"].dt.to_period("W")
+    w_per, _, w_code, w_label = build_sun_sat_week_cols(df["Date_Parsed"])
     df["Week_Period"] = w_per
-    df["Week_Short"] = w_per.dt.start_time.dt.strftime("W%V")
-    df["Week_Label"] = (
-        w_per.dt.start_time.dt.strftime("%Y-W%V (")
-        + w_per.dt.start_time.dt.strftime("%d %b")
-        + "–"
-        + w_per.dt.end_time.dt.strftime("%d %b)")
-    )
+    df["Week_Short"] = w_code
+    df["Week_Label"] = w_label
 
     text_cols = {
         "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -485,15 +486,26 @@ def render_worst_avail_html(df_rows: pd.DataFrame, height_px: int = 445) -> str:
         sid = html.escape(str(r["Site ID"]))
         sname = html.escape(str(r["Site Name"]))
         av = float(r["Availability (%)"]) if pd.notna(r["Availability (%)"]) else 0.0
-        bar_color = "#E15759" if av < 80 else "#4E79A7"
+        av_clamped = min(max(av, 0.0), 100.0)
+        fill_w = round(44.0 * (av_clamped / 100.0), 1)
+        bar_color = "#E15759" if av < 80.0 else "#4E79A7"
+        fill_svg = (
+            f"<rect x='0' y='0' width='{fill_w}' height='6' rx='3' fill='{bar_color}'/>"
+            if fill_w > 0
+            else ""
+        )
+        bar_svg = (
+            f"<svg width='44' height='6' viewBox='0 0 44 6' style='vertical-align:middle;margin-right:6px;'>"
+            f"<rect x='0' y='0' width='44' height='6' rx='3' fill='#E2E8F0'/>"
+            f"{fill_svg}</svg>"
+        )
         rows_html.append(
             f"<tr>"
-            f"<td style='width:16%;font-weight:600;color:#475569;'>{prov}</td>"
-            f"<td style='width:21%;font-family:monospace;'>{sid}</td>"
-            f"<td style='width:38%;' title='{sname}'>{sname}</td>"
-            f"<td style='width:25%;text-align:right;'>"
-            f"<span class='avail-bar-bg'><span class='avail-bar-fill' style='width:{min(max(av, 0), 100):.1f}%;background:{bar_color};'></span></span>"
-            f"<b>{av:.2f}%</b>"
+            f"<td style='width:15%;font-weight:600;color:#475569;'>{prov}</td>"
+            f"<td style='width:20%;font-family:monospace;'>{sid}</td>"
+            f"<td style='width:37%;' title='{sname}'>{sname}</td>"
+            f"<td style='width:28%;text-align:right;'>"
+            f"{bar_svg}<b>{av:.2f}%</b>"
             f"</td>"
             f"</tr>"
         )
@@ -501,10 +513,10 @@ def render_worst_avail_html(df_rows: pd.DataFrame, height_px: int = 445) -> str:
         f"<div class='sla-tbl-wrap' style='height:{height_px}px;'>"
         f"<table class='sla-tbl'>"
         f"<thead><tr>"
-        f"<th style='width:16%;'>Prov</th>"
-        f"<th style='width:21%;'>Site ID</th>"
-        f"<th style='width:38%;'>Site Name</th>"
-        f"<th style='width:25%;text-align:right;'>Avail (%)</th>"
+        f"<th style='width:15%;'>Prov</th>"
+        f"<th style='width:20%;'>Site ID</th>"
+        f"<th style='width:37%;'>Site Name</th>"
+        f"<th style='width:28%;text-align:right;'>Avail (%)</th>"
         f"</tr></thead>"
         f"<tbody>{''.join(rows_html)}</tbody>"
         f"</table></div>"
@@ -548,7 +560,6 @@ def render_history_down_html(df_rows: pd.DataFrame, height_px: int = 212) -> str
     )
 
 
-# Lightweight site metadata lookup (no heavy full-year KPI aggregation needed)
 site_meta_df = (
     filtered_df[
         ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"]
@@ -621,20 +632,22 @@ with tab_prov:
         else:
             with f_col2:
                 selected_weeks = st.multiselect(
-                    "📅 Pilih Week (Multi-Select):",
+                    "📅 Pilih Week (Min–Sab, Multi-Select):",
                     week_list_desc,
                     default=[week_list_desc[0]] if week_list_desc else [],
                     key="prov_focus_weeks",
                 )
             if not selected_weeks:
-                st.info("Pilih minimal 1 minggu pada dropdown **Pilih Week (Multi-Select)** di atas.")
+                st.info("Pilih minimal 1 minggu pada dropdown **Pilih Week (Min–Sab, Multi-Select)** di atas.")
                 st.stop()
 
             focus_df = filtered_df[filtered_df["Week_Label"].isin(selected_weeks)].copy()
             selected_week_periods = sorted(
                 avail_weeks_sorted[avail_weeks_sorted["Week_Label"].isin(selected_weeks)]["Week_Period"].tolist()
             )
-            short_names = [str(wp.start_time.strftime("W%V")) for wp in selected_week_periods]
+            short_names = [
+                str((wp.start_time + pd.Timedelta(days=1)).strftime("W%V")) for wp in selected_week_periods
+            ]
             if len(short_names) == 1:
                 focus_badge_label = selected_weeks[0]
             elif len(short_names) <= 3:
@@ -654,7 +667,9 @@ with tab_prov:
 
             if prev_wps:
                 prev_df = filtered_df[filtered_df["Week_Period"].isin(prev_wps)].copy()
-                prev_shorts = [str(wp.start_time.strftime("W%V")) for wp in prev_wps]
+                prev_shorts = [
+                    str((wp.start_time + pd.Timedelta(days=1)).strftime("W%V")) for wp in prev_wps
+                ]
                 prev_compare_label = prev_shorts[0] if len(prev_shorts) == 1 else f"{len(prev_shorts)} wk prev"
             else:
                 prev_df = pd.DataFrame()
@@ -662,7 +677,7 @@ with tab_prov:
 
         with f_col3:
             trend_date_range = st.date_input(
-                "📈 Rentang Tren Harian:",
+                "📈 Rentang Tren (Bar & Line):",
                 value=(min_d_prov, max_d_prov),
                 min_value=min_d_prov,
                 max_value=max_d_prov,
@@ -675,6 +690,19 @@ with tab_prov:
                 horizontal=True,
                 key="prov_map_level",
             )
+
+    # Resolve shared date range for Bar Chart & Bottom Line Charts
+    if isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 2:
+        t_start, t_end = trend_date_range[0], trend_date_range[1]
+    elif isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 1:
+        t_start = t_end = trend_date_range[0]
+    else:
+        t_start = t_end = trend_date_range
+
+    daily_scope_df = filtered_df[
+        (filtered_df["Date_Parsed"].dt.date >= t_start)
+        & (filtered_df["Date_Parsed"].dt.date <= t_end)
+    ].copy()
 
     # CAPTURE START: OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
     alita_logo_html = get_alita_logo_html()
@@ -757,21 +785,22 @@ with tab_prov:
     # Symmetric 3-Column Core Body
     col_p_left, col_p_mid, col_p_right = st.columns([1.05, 1.15, 1.30])
 
-    # LEFT COLUMN: Availability Bar (All Month / All Week) + History Site Down
+    # LEFT COLUMN: Flexible Availability Bar (Follows Rentang Tren) + History Site Down
     with col_p_left:
         with st.container(border=True):
+            bar_source_df = daily_scope_df if not daily_scope_df.empty else filtered_df
             if period_mode == "Monthly":
-                st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — All Month</div>", unsafe_allow_html=True)
+                st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — Monthly</div>", unsafe_allow_html=True)
                 p_bar = (
-                    filtered_df.groupby(["Month_Period", "Month_Label"], as_index=False)
+                    bar_source_df.groupby(["Month_Period", "Month_Label"], as_index=False)
                     .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
                     .sort_values("Month_Period")
                 )
                 p_bar["X_Lbl"] = p_bar["Month_Period"].dt.strftime("%b")
             else:
-                st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — All Week</div>", unsafe_allow_html=True)
+                st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — Weekly (Min–Sab)</div>", unsafe_allow_html=True)
                 p_bar = (
-                    filtered_df.groupby(["Week_Period", "Week_Short"], as_index=False)
+                    bar_source_df.groupby(["Week_Period", "Week_Short"], as_index=False)
                     .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
                     .sort_values("Week_Period")
                 )
@@ -785,12 +814,13 @@ with tab_prov:
                 p_bar,
                 x="X_Lbl",
                 y="Avail (%)",
-                text="Avail (%)" if len(p_bar) <= 16 else None,
+                text="Avail (%)" if len(p_bar) <= 18 else None,
                 color_discrete_sequence=["#4E79A7"],
             )
-            if len(p_bar) <= 16:
+            if len(p_bar) <= 18:
                 fig_all_p.update_traces(texttemplate="%{text:.2f}", textposition="outside", textfont_size=8)
             fig_all_p.add_hline(y=sla_threshold, line_dash="dash", line_color="#E15759", line_width=1.1)
+            min_bar_v = float(p_bar["Avail (%)"].min()) if not p_bar.empty else 90.0
             fig_all_p.update_layout(
                 height=190,
                 margin=dict(l=5, r=5, t=12, b=5),
@@ -798,7 +828,7 @@ with tab_prov:
                 yaxis=dict(
                     title="",
                     tickfont=dict(size=9),
-                    range=[max(85, p_bar["Avail (%)"].min() - 1.5), 100.8],
+                    range=[max(85, min_bar_v - 1.5), 100.8],
                 ),
                 plot_bgcolor="white",
             )
@@ -1006,18 +1036,6 @@ with tab_prov:
             st.markdown(render_worst_avail_html(worst_avail_tab1, height_px=448), unsafe_allow_html=True)
 
     # Bottom Trend Charts (CAPTURE END)
-    if isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 2:
-        t_start, t_end = trend_date_range[0], trend_date_range[1]
-    elif isinstance(trend_date_range, (tuple, list)) and len(trend_date_range) == 1:
-        t_start = t_end = trend_date_range[0]
-    else:
-        t_start = t_end = trend_date_range
-
-    daily_scope_df = filtered_df[
-        (filtered_df["Date_Parsed"].dt.date >= t_start)
-        & (filtered_df["Date_Parsed"].dt.date <= t_end)
-    ].copy()
-
     prov_daily = (
         daily_scope_df.groupby(["Date_Parsed", "Provinsi"], as_index=False)
         .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
@@ -1222,14 +1240,14 @@ with tab_site:
 
     st.markdown("")
 
-    # --- AGGREGATE BY DATE CATEGORY (DAY / WEEK / MONTH / YEAR) ---
+    # --- AGGREGATE BY DATE CATEGORY (DAY / WEEK [SUN-SAT] / MONTH / YEAR) ---
     if date_granularity == "Day":
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.floor("D")
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
     elif date_granularity == "Week":
-        w_chart_period = site_df["Date_Parsed"].dt.to_period("W")
-        site_df["Time_Sort"] = w_chart_period.dt.start_time
-        site_df["Time_Label"] = w_chart_period.dt.start_time.dt.strftime("%Y-W%V (%d %b)")
+        _, w_s, _, w_l = build_sun_sat_week_cols(site_df["Date_Parsed"])
+        site_df["Time_Sort"] = w_s
+        site_df["Time_Label"] = w_l
     elif date_granularity == "Month":
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%b %Y")
@@ -1418,14 +1436,9 @@ with tab_site:
         rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.floor("D")
         rank_base_df["P_Label"] = rank_base_df["Date_Parsed"].dt.strftime("%d %b %Y")
     elif rank_period_type == "Week":
-        w_period = rank_base_df["Date_Parsed"].dt.to_period("W")
-        rank_base_df["P_Sort"] = w_period.dt.start_time
-        rank_base_df["P_Label"] = (
-            w_period.dt.start_time.dt.strftime("%Y-W%V (")
-            + w_period.dt.start_time.dt.strftime("%d %b")
-            + " – "
-            + w_period.dt.end_time.dt.strftime("%d %b %Y)")
-        )
+        _, w_s_rk, _, w_l_rk = build_sun_sat_week_cols(rank_base_df["Date_Parsed"])
+        rank_base_df["P_Sort"] = w_s_rk
+        rank_base_df["P_Label"] = w_l_rk
     elif rank_period_type == "Month":
         rank_base_df["P_Sort"] = rank_base_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
         rank_base_df["P_Label"] = rank_base_df["Date_Parsed"].dt.strftime("%b %Y")

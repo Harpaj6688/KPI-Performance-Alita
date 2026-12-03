@@ -11,7 +11,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & COMPACT STYLING (DESKTOP + LANDSCAPE LOCK)
+# 1. PAGE CONFIG & FULL-FIT VIEWPORT (NO SIDEBAR, NO H-SCROLL)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="MSS PT. Alita Praya Mitra | SLA & KPI Monitor",
@@ -25,10 +25,22 @@ components.html(
     <script>
     (function() {
         try {
-            const doc = window.parent.document;
-            let meta = doc.querySelector('meta[name="viewport"]');
-            if (meta && window.parent.innerWidth < 1024) {
-                meta.setAttribute('content', 'width=1280, initial-scale=0.65, maximum-scale=2.0, user-scalable=yes');
+            const win = window.parent;
+            const doc = win.document;
+            const screenW = Math.min(win.screen.width || win.innerWidth, win.innerWidth || win.screen.width);
+            if (screenW < 1024) {
+                const targetW = 1280;
+                const fitScale = Math.max(0.25, Math.min(1.0, screenW / targetW));
+                let meta = doc.querySelector('meta[name="viewport"]');
+                if (!meta) {
+                    meta = doc.createElement('meta');
+                    meta.name = 'viewport';
+                    doc.head.appendChild(meta);
+                }
+                meta.setAttribute(
+                    'content',
+                    'width=' + targetW + ', initial-scale=' + fitScale.toFixed(3) + ', minimum-scale=' + fitScale.toFixed(3) + ', maximum-scale=3.0, user-scalable=yes'
+                );
             }
         } catch (e) {}
     })();
@@ -40,7 +52,16 @@ components.html(
 st.markdown(
     """
     <style>
-    .block-container { padding: 2.75rem 1.1rem 0.75rem 1.1rem; max-width: 100%; }
+    /* Sembunyikan Sidebar & tombol expand sidebar sepenuhnya */
+    [data-testid="stSidebar"], [data-testid="collapsedControl"], section[data-testid="stSidebar"] {
+        display: none !important;
+        width: 0 !important;
+    }
+
+    .block-container {
+        padding: 2.4rem 1.1rem 0.85rem 1.1rem !important;
+        max-width: 100% !important;
+    }
     div[data-testid="stTabs"] button[role="tab"] { padding: 6px 0; font-weight: 600; font-size: 0.86rem; }
     div[data-testid="stMetric"], div[data-testid="metric-container"] {
         background-color: #F8FAFC; border: 1px solid #CBD5E1; padding: 7px 9px;
@@ -94,55 +115,24 @@ st.markdown(
     .sla-tbl tbody td { padding: 3.5px 6px; border-bottom: 1px solid #F1F5F9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sla-tbl tbody tr:hover { background-color: #F8FAFC; }
 
-    /* Blokir tampilan jika HP dalam posisi Portrait */
-    #portrait-lock-overlay {
-        display: none;
-    }
-    @media screen and (max-width: 950px) and (orientation: portrait) {
-        #portrait-lock-overlay {
-            display: flex !important;
-            position: fixed;
-            inset: 0;
-            z-index: 999999;
-            background: #0F172A;
-            color: #FFFFFF;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            text-align: center;
-            padding: 24px;
-        }
-        [data-testid="stAppViewContainer"] {
-            overflow: hidden !important;
-            height: 100vh !important;
-        }
-    }
-
-    /* Paksa layout tetap Desktop Grid saat dibuka di HP Landscape */
-    @media screen and (max-width: 1180px) and (orientation: landscape) {
+    /* Pastikan grid desktop tetap sejajar rapi di layar HP yang sudah di-scale fit */
+    @media screen and (max-width: 1280px) {
         html, body, [data-testid="stAppViewContainer"] {
-            overflow-x: auto !important;
+            overflow-x: hidden !important;
+            width: 100% !important;
         }
         .block-container {
-            min-width: 1240px !important;
-            width: 1240px !important;
-            padding: 1.5rem 1rem 0.75rem 1rem !important;
+            width: 1280px !important;
+            min-width: 1280px !important;
+            max-width: 1280px !important;
+            margin: 0 auto !important;
+            padding: 1.2rem 1rem 0.75rem 1rem !important;
         }
         div[data-testid="stHorizontalBlock"] {
             flex-wrap: nowrap !important;
         }
     }
     </style>
-
-    <div id="portrait-lock-overlay">
-        <div style="font-size: 3rem; margin-bottom: 12px;">📱🔄</div>
-        <div style="font-size: 1.15rem; font-weight: 800; margin-bottom: 6px;">
-            Mode Portrait Tidak Didukung
-        </div>
-        <div style="font-size: 0.88rem; color: #CBD5E1; max-width: 300px; line-height: 1.45;">
-            Putar HP Anda ke posisi <b>Landscape (Miring)</b> untuk menampilkan Dashboard KPI versi Desktop.
-        </div>
-    </div>
     """,
     unsafe_allow_html=True,
 )
@@ -353,7 +343,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. FAST C-ENGINE MEMORY-OPTIMIZED DATA LOADERS
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v27_lite"
+CACHE_VERSION = "v28_nosidebar"
 
 NEEDED_KPI_COLS = {
     "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -632,7 +622,7 @@ def precompute_rf_geometry_map(eng_df: pd.DataFrame) -> dict[str, dict]:
 
 
 # ---------------------------------------------------------
-# 5. LOAD DATASETS & SIDEBAR FILTERS
+# 5. LOAD DATASETS & TOP COLLAPSIBLE FILTER BAR (NO SIDEBAR)
 # ---------------------------------------------------------
 kpi_files = sorted(glob.glob(os.path.join(DATA_FOLDER, "*.csv")))
 ta_files = discover_ta_files()
@@ -654,37 +644,41 @@ if raw_df.empty:
 
 HAS_TRUE_AVG_CQI = bool(raw_df["Raw_Avg_CQI"].notna().any())
 
-st.sidebar.header("🎛️ Filter Operasional")
 years = sorted(raw_df["Year"].dropna().unique().astype(int).tolist())
-selected_years = st.sidebar.multiselect("Tahun", years, default=years)
+provinces_all = sorted(raw_df["Provinsi"].dropna().astype(str).unique().tolist())
+statuses_all = sorted(raw_df["Status"].dropna().astype(str).unique().tolist())
+kahar_all = sorted(raw_df["Status Kahar"].dropna().astype(str).unique().tolist())
 
-df_year = raw_df[raw_df["Year"].isin(selected_years)]
-all_month_labels = (
-    df_year[["Month_Sort", "Month_Label"]]
-    .dropna()
-    .drop_duplicates()
-    .sort_values("Month_Sort")["Month_Label"]
-    .astype(str)
-    .tolist()
-)
-selected_months = st.sidebar.multiselect("Bulan", all_month_labels, default=all_month_labels)
+with st.expander("🎛️ Filter Global Operasional & Target SLA (Klik untuk ubah filter)", expanded=False):
+    gf1, gf2, gf3, gf4 = st.columns([0.85, 1.35, 1.35, 1.15])
+    with gf1:
+        selected_years = st.multiselect("Tahun", years, default=years, key="glob_years")
+    df_year = raw_df[raw_df["Year"].isin(selected_years if selected_years else years)]
+    all_month_labels = (
+        df_year[["Month_Sort", "Month_Label"]]
+        .dropna()
+        .drop_duplicates()
+        .sort_values("Month_Sort")["Month_Label"]
+        .astype(str)
+        .tolist()
+    )
+    with gf2:
+        selected_months = st.multiselect("Bulan", all_month_labels, default=all_month_labels, key="glob_months")
+    with gf3:
+        selected_provs = st.multiselect("Provinsi", provinces_all, default=provinces_all, key="glob_provs")
+    avail_kabs = sorted(
+        df_year[df_year["Provinsi"].astype(str).isin(selected_provs)]["Kab/Kota"].dropna().astype(str).unique().tolist()
+    )
+    with gf4:
+        selected_kabs = st.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[], key="glob_kabs")
 
-provinces = sorted(df_year["Provinsi"].dropna().astype(str).unique().tolist())
-selected_provs = st.sidebar.multiselect("Provinsi", provinces, default=provinces)
-
-avail_kabs = sorted(
-    df_year[df_year["Provinsi"].astype(str).isin(selected_provs)]["Kab/Kota"].dropna().astype(str).unique().tolist()
-)
-selected_kabs = st.sidebar.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[])
-
-statuses = sorted(df_year["Status"].dropna().astype(str).unique().tolist())
-selected_status = st.sidebar.multiselect("Status BAPL", statuses, default=statuses)
-
-kahar_list = sorted(df_year["Status Kahar"].dropna().astype(str).unique().tolist())
-selected_kahar = st.sidebar.multiselect("Status Kahar", kahar_list, default=kahar_list)
-
-st.sidebar.divider()
-sla_threshold = st.sidebar.slider("Baseline / Target SLA (%)", 90.0, 99.5, 95.0, 0.5)
+    gf5, gf6, gf7 = st.columns([1.2, 1.2, 1.6])
+    with gf5:
+        selected_status = st.multiselect("Status BAPL", statuses_all, default=statuses_all, key="glob_status")
+    with gf6:
+        selected_kahar = st.multiselect("Status Kahar", kahar_all, default=kahar_all, key="glob_kahar")
+    with gf7:
+        sla_threshold = st.slider("Baseline / Target SLA (%)", 90.0, 99.5, 95.0, 0.5, key="glob_sla")
 
 mask_global = (
     df_year["Month_Label"].astype(str).isin(selected_months)

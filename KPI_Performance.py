@@ -1694,11 +1694,15 @@ with tab_analisa:
                 min_y_s = float(min(av_s.min(), ac_s.min(), rt_s.min())) if not s_daily_df.empty else 0.0
                 fig_s_tr.update_layout(height=285, margin=dict(l=8, r=8, t=24, b=8), xaxis=dict(title="", tickfont=dict(size=8.5)), yaxis=dict(title="%", tickfont=dict(size=9), range=[max(0, min(85, min_y_s - 2)), 100.5]), legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, title="", font=dict(size=8.5)), plot_bgcolor="white")
                 st.plotly_chart(fig_s_tr, use_container_width=True)
+                rrc_txt = f"{s_rec['RRC SR (%)']:.2f}%" if pd.notna(s_rec["RRC SR (%)"]) else "N/A"
+                erab_txt = f"{s_rec['ERAB SR (%)']:.2f}%" if pd.notna(s_rec["ERAB SR (%)"]) else "N/A"
+                s1_txt = f"{s_rec['S1 SR (%)']:.2f}%" if pd.notna(s_rec["S1 SR (%)"]) else "N/A"
+                drop_txt = f"{s_rec['eRAB Drop Rate (%)']:.2f}%" if pd.notna(s_rec["eRAB Drop Rate (%)"]) else "N/A"
                 st.caption(
-                    f"RRC SR: **{f'{s_rec[\"RRC SR (%)\"]:.2f}%' if pd.notna(s_rec['RRC SR (%)']) else 'N/A'}** | "
-                    f"E-RAB SR: **{f'{s_rec[\"ERAB SR (%)\"]:.2f}%' if pd.notna(s_rec['ERAB SR (%)']) else 'N/A'}** | "
-                    f"S1 SR: **{f'{s_rec[\"S1 SR (%)\"]:.2f}%' if pd.notna(s_rec['S1 SR (%)']) else 'N/A'}** | "
-                    f"eRAB Drop Rate: **{f'{s_rec[\"eRAB Drop Rate (%)\"]:.2f}%' if pd.notna(s_rec['eRAB Drop Rate (%)']) else 'N/A'}**"
+                    f"RRC SR: **{rrc_txt}** | "
+                    f"E-RAB SR: **{erab_txt}** | "
+                    f"S1 SR: **{s1_txt}** | "
+                    f"eRAB Drop Rate: **{drop_txt}**"
                 )
 
         # G-NET TILT COVERAGE & VERTICAL PROFILE SIMULATOR

@@ -54,10 +54,11 @@ st.markdown(
     div[data-testid="stMetric"], div[data-testid="metric-container"] {
         background-color: #F8FAFC; border: 1px solid #CBD5E1; padding: 7px 9px;
         border-radius: 8px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        min-height: 76px; display: flex; flex-direction: column; justify-content: center;
     }
-    div[data-testid="stMetricValue"] { font-size: 1.10rem; line-height: 1.15; }
-    div[data-testid="stMetricLabel"] { font-size: 0.67rem; font-weight: 700; color: #475569; }
-    div[data-testid="stMetricDelta"] { font-size: 0.68rem; }
+    div[data-testid="stMetricValue"] { font-size: 1.08rem; line-height: 1.15; }
+    div[data-testid="stMetricLabel"] { font-size: 0.65rem; font-weight: 700; color: #475569; }
+    div[data-testid="stMetricDelta"] { font-size: 0.66rem; }
     div[data-testid="stVerticalBlock"] > div { gap: 0.38rem; }
     div[data-testid="stDownloadButton"] > button {
         padding: 0.22rem 0.6rem; font-size: 0.73rem; font-weight: 600; border-radius: 6px;
@@ -362,7 +363,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. FAST C-ENGINE MEMORY-OPTIMIZED DATA LOADERS
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v27_lite"
+CACHE_VERSION = "v28_lite"
 
 NEEDED_KPI_COLS = {
     "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -641,7 +642,7 @@ def precompute_rf_geometry_map(eng_df: pd.DataFrame) -> dict[str, dict]:
 
 
 # ---------------------------------------------------------
-# 4B. REGIONAL VISIT EOS LOADER & AUTO POST-MONITORING ENRICHER
+# 4B. REGIONAL VISIT EOS LOADER & AUTO 3D DAILY KPI EVALUATOR
 # ---------------------------------------------------------
 def discover_visit_file() -> str | None:
     preferred = [
@@ -693,8 +694,10 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
     df["Weekly_Avail_Avg"] = pd.to_numeric(df["Weekly_Avail_Avg"], errors="coerce")
     df["Post_Mon_Avg"] = pd.to_numeric(df["Post_Mon_Avg"], errors="coerce")
 
+    # Kalkulasi otomatis Post-3D Daily Availability langsung dari raw data KPI
     kpi_df = load_all_kpi_data_cached(kpi_sig, version) if kpi_sig else pd.DataFrame()
-    if not kpi_df.empty and df["Week_End_Dt"].notna().any():
+    site_groups = {}
+    if not kpi_df.empty:
         k_sub = kpi_df[["Site ID", "Date_Parsed", "Availability Num", "Availability Denum", "Availability (%)"]].copy()
         k_sub["Site_ID_Key"] = k_sub["Site ID"].astype(str).str.strip().str.upper()
         k_sub["Date_Dt"] = pd.to_datetime(k_sub["Date_Parsed"], errors="coerce").dt.floor("D")
@@ -702,31 +705,83 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
             k_sub.groupby(["Site_ID_Key", "Date_Dt"], as_index=False, observed=True)
             .agg(num=("Availability Num", "sum"), den=("Availability Denum", "sum"), av=("Availability (%)", "mean"))
         )
+        daily_site["Daily_Avail"] = (
+            (daily_site["num"] / daily_site["den"].replace(0, float("nan"))) * 100.0
+        ).fillna(daily_site["av"]).round(2)
+
         target_sids = set(df["Site_ID_Key"].unique())
         daily_site = daily_site[daily_site["Site_ID_Key"].isin(target_sids)]
-        site_groups = {sid: grp for sid, grp in daily_site.groupby("Site_ID_Key")}
+        site_groups = {sid: grp.sort_values("Date_Dt") for sid, grp in daily_site.groupby("Site_ID_Key")}
 
-        computed_post = []
-        for _, r in df.iterrows():
-            sid = r["Site_ID_Key"]
-            w_end = r["Week_End_Dt"]
-            if pd.isna(w_end) or sid not in site_groups:
-                computed_post.append(float("nan"))
-                continue
-            s_grp = site_groups[sid]
-            m_start = w_end + pd.Timedelta(days=1)
-            m_end = w_end + pd.Timedelta(days=3)
-            win = s_grp[(s_grp["Date_Dt"] >= m_start) & (s_grp["Date_Dt"] <= m_end)]
-            if win.empty:
-                computed_post.append(float("nan"))
-            elif win["den"].sum() > 0:
-                computed_post.append(round(float((win["num"].sum() / win["den"].sum()) * 100.0), 2))
+    computed_post = []
+    daily_seq_list = []
+    auto_status_list = []
+    auto_action_list = []
+
+    for _, r in df.iterrows():
+        sid = r["Site_ID_Key"]
+        # Gunakan Actual_Visit_Date sebagai acuan D0 (fallback ke Week_End jika belum/tidak tercatat)
+        ref_dt = r["Actual_Visit_Dt"] if pd.notna(r["Actual_Visit_Dt"]) else r["Week_End_Dt"]
+
+        if pd.isna(ref_dt) or sid not in site_groups:
+            computed_post.append(float("nan"))
+            daily_seq_list.append("-")
+            raw_sla = str(r["SLA_Status"]).upper()
+            if raw_sla in ("RESOLVE", "RESOLVED", "CLOSED"):
+                auto_status_list.append("Resolved")
+                auto_action_list.append("Normal (SLA > 95%)")
+            elif raw_sla == "NY RESOLVE":
+                auto_status_list.append("NY Resolved")
+                auto_action_list.append("Follow-up Corrective Action")
             else:
-                computed_post.append(round(float(win["av"].mean()), 2))
+                auto_status_list.append("No KPI Data")
+                auto_action_list.append("Cek ketersediaan raw data KPI")
+            continue
 
-        s_comp = pd.Series(computed_post, index=df.index)
-        df["Post_Mon_Avg"] = df["Post_Mon_Avg"].combine_first(s_comp)
+        s_grp = site_groups[sid]
+        m_start = ref_dt + pd.Timedelta(days=1)
+        m_end = ref_dt + pd.Timedelta(days=3)
+        win = s_grp[(s_grp["Date_Dt"] >= m_start) & (s_grp["Date_Dt"] <= m_end)].sort_values("Date_Dt")
 
+        if win.empty:
+            computed_post.append(float("nan"))
+            daily_seq_list.append("-")
+            auto_status_list.append("No KPI Data")
+            auto_action_list.append("Data harian D+1..D+3 belum tersedia")
+            continue
+
+        if win["den"].sum() > 0:
+            avg_3d = round(float((win["num"].sum() / win["den"].sum()) * 100.0), 2)
+        else:
+            avg_3d = round(float(win["Daily_Avail"].mean()), 2)
+        computed_post.append(avg_3d)
+
+        vals = [round(float(v), 1) for v in win["Daily_Avail"].tolist()]
+        seq_str = " | ".join([f"D{i+1}:{v:.1f}%" for i, v in enumerate(vals)])
+        daily_seq_list.append(seq_str)
+
+        above_cnt = sum(1 for v in vals if v > 95.0)
+        below_cnt = sum(1 for v in vals if v <= 95.0)
+
+        # Aturan evaluasi 3D monitoring dari user:
+        # - Resolved   = 3D monitoring availability stabil > 95%
+        # - NY Resolved = 3D monitoring availability < 95% (semua hari <= 95%)
+        # - Monitoring = 3D monitoring availability partial (sebagian > 95% dan sebagian < 95%) -> butuh monitoring tambahan 3 Days
+        if below_cnt == 0 and above_cnt > 0:
+            auto_status_list.append("Resolved")
+            auto_action_list.append("Closed — Stabil > 95% selama 3D")
+        elif above_cnt == 0:
+            auto_status_list.append("NY Resolved")
+            auto_action_list.append("Escalate / Re-Visit — Availability masih < 95%")
+        else:
+            auto_status_list.append("Monitoring")
+            auto_action_list.append("Butuh monitoring tambahan 3 Days (D+4 s/d D+6)")
+
+    s_comp = pd.Series(computed_post, index=df.index)
+    df["Post_Mon_Avg"] = s_comp.combine_first(df["Post_Mon_Avg"])
+    df["Post_3D_Daily_Seq"] = daily_seq_list
+    df["Auto_3D_Status"] = auto_status_list
+    df["Auto_3D_Action"] = auto_action_list
     df["Avail_Delta_3D"] = (df["Post_Mon_Avg"] - df["Weekly_Avail_Avg"]).round(2)
 
     df["Is_Need_Visit"] = df["Status_Visit"].str.lower() != "no need visit"
@@ -2211,14 +2266,14 @@ with tab_visit:
             v_need_df = v_base
             v_act_df = v_base[v_base["Is_Unique_Visit"]]
 
-        # Poin 1: Plan dan Need Visit disamakan
+        # Plan dan Need Visit disamakan
         tot_need = int(v_need_df["Is_Need_Visit"].sum())
         tot_plan = tot_need
         tot_actual = int(len(v_act_df))
         gap_need_act = tot_need - tot_actual
         pct_realisasi = (tot_actual / tot_need * 100.0) if tot_need > 0 else 0.0
 
-        # Poin 2: Threshold < 75% merah ('inverse'), >= 75% hijau ('normal')
+        # Threshold < 75% merah ('inverse'), >= 75% hijau ('normal')
         onsite_delta_color = "normal" if pct_realisasi >= 75.0 else "inverse"
 
         # Monthly & Weekly Scorecard values
@@ -2232,10 +2287,10 @@ with tab_visit:
             (v_base["Is_Unique_Visit"] & (v_base["Report_Week"] == ref_week)).sum()
         ) if ref_week else 0
 
-        # Status Resolve vs NY Resolve from Visited sites
-        vis_sla_upper = v_act_df["SLA_Status"].str.upper()
-        cnt_resolve = int(vis_sla_upper.isin(["RESOLVE", "CLOSED"]).sum())
-        cnt_ny_resolve = int((vis_sla_upper == "NY RESOLVE").sum())
+        # Status Resolved / NY Resolved / Monitoring dikalkulasi otomatis dari 3D Daily KPI Raw Data
+        cnt_resolve = int((v_act_df["Auto_3D_Status"] == "Resolved").sum())
+        cnt_ny_resolve = int((v_act_df["Auto_3D_Status"] == "NY Resolved").sum())
+        cnt_monitoring = int((v_act_df["Auto_3D_Status"] == "Monitoring").sum())
 
         st.markdown('<div id="visit-capture-start"></div>', unsafe_allow_html=True)
 
@@ -2252,8 +2307,8 @@ with tab_visit:
             unsafe_allow_html=True,
         )
 
-        # 7-CARD EXECUTIVE SCOREBOARD (SESUAI POIN 1 - 4)
-        sc1, sc2, sc3, sc4, sc5, sc6, sc7 = st.columns(7)
+        # 8-CARD EXECUTIVE SCOREBOARD (UKURAN KOTAK SERAGAM + RESOLVED/NY RESOLVED/MONITORING OTOMATIS DARI RAW KPI)
+        sc1, sc2, sc3, sc4, sc5, sc6, sc7, sc8 = st.columns(8)
         with sc1:
             st.metric("📋 Total Need Visit", f"{tot_need:,}", f"Plan: {tot_plan:,} logs", delta_color="off")
         with sc2:
@@ -2265,11 +2320,13 @@ with tab_visit:
         with sc5:
             st.metric("🗓️ Actual Visit Weekly", f"{act_weekly_cnt:,}", delta=None)
         with sc6:
-            st.metric("✅ Resolve (Visited)", f"{cnt_resolve:,} site", delta=None)
+            st.metric("✅ Resolved (3D >95%)", f"{cnt_resolve:,} site", delta=None)
         with sc7:
-            st.metric("⏳ NY Resolve (Visited)", f"{cnt_ny_resolve:,} site", delta=None)
+            st.metric("❌ NY Resolved (<95%)", f"{cnt_ny_resolve:,} site", delta=None)
+        with sc8:
+            st.metric("🔍 Monitoring (3D)", f"{cnt_monitoring:,} site", delta=None)
 
-        # ROW 1: MONTHLY TREND (PLAN VS ACTUAL) + PROVINSI & PROBLEM BREAKDOWN (POIN 5 SERAGAM)
+        # ROW 1: MONTHLY TREND (PLAN VS ACTUAL) + PROVINSI & PROBLEM BREAKDOWN
         r1_left, r1_mid, r1_right = st.columns([1.35, 1.05, 1.05])
 
         with r1_left:
@@ -2319,7 +2376,7 @@ with tab_visit:
                 for pv in prov_order:
                     sub_n = v_need_df[v_need_df["Provinsi"] == pv]
                     sub_a = v_act_df[v_act_df["Provinsi"] == pv]
-                    p_cnt = int(sub_n["Is_Need_Visit"].sum())  # Plan disamakan dengan Need Visit
+                    p_cnt = int(sub_n["Is_Need_Visit"].sum())
                     a_cnt = int(len(sub_a))
                     pv_rows.append({
                         "Provinsi": PROV_SHORT.get(pv, pv),
@@ -2361,7 +2418,7 @@ with tab_visit:
                 for pc in ["POWER", "VSAT", "BTS", "OTHER"]:
                     sub_n = v_need_df[v_need_df["Problem_Category"] == pc]
                     sub_a = v_act_df[v_act_df["Problem_Category"] == pc]
-                    p_cnt = int(sub_n["Is_Need_Visit"].sum())  # Plan disamakan dengan Need Visit
+                    p_cnt = int(sub_n["Is_Need_Visit"].sum())
                     a_cnt = int(len(sub_a))
                     pc_rows.append({
                         "Category": pc,
@@ -2415,7 +2472,7 @@ with tab_visit:
                             Actual_Visit=("Is_Unique_Visit", "sum"),
                             Last_Problem=("Problem_Category", "last"),
                             Last_RCA=("Sub_RCA", "last"),
-                            Last_Status=("SLA_Status", "last"),
+                            Last_Status=("Auto_3D_Status", "last"),
                         )
                         .sort_values(["Need_Visit", "Actual_Visit"], ascending=[False, False])
                         .head(10)
@@ -2448,14 +2505,14 @@ with tab_visit:
                     st.plotly_chart(fig_w10, use_container_width=True)
                     st.dataframe(
                         w10_df[["Rank", "Site_ID_Key", "Site_Name", "Prov", "Last_Problem", "Need_Visit", "Plan_Visit", "Actual_Visit", "Last_Status"]].rename(
-                            columns={"Site_ID_Key": "Site ID", "Site_Name": "Site Name", "Last_Problem": "Problem", "Need_Visit": "Need", "Plan_Visit": "Plan", "Actual_Visit": "Actual", "Last_Status": "Last SLA"}
+                            columns={"Site_ID_Key": "Site ID", "Site_Name": "Site Name", "Last_Problem": "Problem", "Need_Visit": "Need", "Plan_Visit": "Plan", "Actual_Visit": "Actual", "Last_Status": "3D Status"}
                         ),
                         use_container_width=True, hide_index=True, height=215,
                     )
 
         with r2_right:
             with st.container(border=True):
-                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>📊 Evaluasi Dampak Availability: Pre-Weekly vs Post-3D Monitoring</div>", unsafe_allow_html=True)
+                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>📊 Evaluasi Dampak Availability: Pre-Weekly vs Post-3D Monitoring (Auto KPI)</div>", unsafe_allow_html=True)
                 impact_df = v_act_df.dropna(subset=["Weekly_Avail_Avg", "Post_Mon_Avg"]).copy()
                 if impact_df.empty:
                     st.info("Data pairing Pre (`Weekly_Avail_Avg`) & Post (`Post_Mon_Avg`) belum tersedia untuk filter terpilih.")
@@ -2473,11 +2530,8 @@ with tab_visit:
                     with ic3:
                         st.metric("Sites Improved", f"{improved_cnt} / {len(impact_df)}", f"{(improved_cnt/len(impact_df)*100):.1f}% naik")
 
-                    impact_df["Status_Group"] = impact_df["SLA_Status"].apply(
-                        lambda s: "Resolve / Closed" if str(s).upper() in ("RESOLVE", "CLOSED") else ("NY Resolve" if str(s).upper() == "NY RESOLVE" else "Monitoring / Other")
-                    )
                     grp_imp = (
-                        impact_df.groupby("Status_Group", as_index=False)
+                        impact_df.groupby("Auto_3D_Status", as_index=False)
                         .agg(
                             Events=("Site_ID_Key", "count"),
                             Pre_Avg=("Weekly_Avail_Avg", "mean"),
@@ -2487,12 +2541,12 @@ with tab_visit:
                     )
                     fig_imp = go.Figure()
                     fig_imp.add_trace(go.Bar(
-                        x=grp_imp["Status_Group"], y=grp_imp["Pre_Avg"].round(2),
+                        x=grp_imp["Auto_3D_Status"], y=grp_imp["Pre_Avg"].round(2),
                         name="Pre Weekly Avail (%)", marker_color="#F28E2B",
                         text=grp_imp["Pre_Avg"].round(1), texttemplate="%{text:.1f}%", textposition="outside",
                     ))
                     fig_imp.add_trace(go.Bar(
-                        x=grp_imp["Status_Group"], y=grp_imp["Post_Avg"].round(2),
+                        x=grp_imp["Auto_3D_Status"], y=grp_imp["Post_Avg"].round(2),
                         name="Post 3D Mon Avail (%)", marker_color="#59A14F",
                         text=grp_imp["Post_Avg"].round(1), texttemplate="%{text:.1f}%", textposition="outside",
                     ))
@@ -2508,11 +2562,11 @@ with tab_visit:
 
                     top_imp_tbl = (
                         impact_df.sort_values("Actual_Visit_Dt", ascending=False)
-                        [["Report_Week", "Site_ID_Key", "Site_Name", "Problem_Category", "Weekly_Avail_Avg", "Post_Mon_Avg", "Avail_Delta_3D", "SLA_Status"]]
+                        [["Report_Week", "Site_ID_Key", "Site_Name", "Weekly_Avail_Avg", "Post_3D_Daily_Seq", "Post_Mon_Avg", "Auto_3D_Status", "Auto_3D_Action"]]
                         .rename(columns={
                             "Report_Week": "Week", "Site_ID_Key": "Site ID", "Site_Name": "Site Name",
-                            "Problem_Category": "Problem", "Weekly_Avail_Avg": "Pre (%)",
-                            "Post_Mon_Avg": "Post 3D (%)", "Avail_Delta_3D": "Delta", "SLA_Status": "SLA Status",
+                            "Weekly_Avail_Avg": "Pre (%)", "Post_3D_Daily_Seq": "Daily 3D (D1|D2|D3)",
+                            "Post_Mon_Avg": "Avg 3D (%)", "Auto_3D_Status": "Status 3D", "Auto_3D_Action": "Action",
                         })
                     )
                     st.dataframe(top_imp_tbl, use_container_width=True, hide_index=True, height=205)
@@ -2520,13 +2574,13 @@ with tab_visit:
         st.markdown('<div id="visit-capture-end"></div>', unsafe_allow_html=True)
 
         # EXPANDER: FULL DETAIL LOG & AUTO-ENRICHED EXPORT
-        with st.expander("📋 Lihat Full Log Regional Visit EOS (Auto-Enriched Post_Mon_Avg) & Download Data"):
+        with st.expander("📋 Lihat Full Log Regional Visit EOS (Auto-Evaluated 3D Daily KPI) & Download Data"):
             disp_cols = [
                 "Report_Week", "Week_Start", "Week_End", "Entry_Type", "Ticket_Number",
                 "Site_ID", "Site_Name", "Provinsi", "Partner", "Category", "Problem_Category",
-                "Sub_RCA", "RCA", "Weekly_Avail_Avg", "Post_Mon_Avg", "Avail_Delta_3D",
-                "Plan_Visit_Date", "Actual_Visit_Date", "Status_Visit", "Visit_Record_Status",
-                "SLA_Status", "Remarks",
+                "Sub_RCA", "RCA", "Weekly_Avail_Avg", "Post_3D_Daily_Seq", "Post_Mon_Avg",
+                "Avail_Delta_3D", "Plan_Visit_Date", "Actual_Visit_Date", "Status_Visit",
+                "Visit_Record_Status", "Auto_3D_Status", "Auto_3D_Action", "Remarks",
             ]
             avail_disp = [c for c in disp_cols if c in v_need_df.columns]
             st.dataframe(v_need_df[avail_disp], use_container_width=True, hide_index=True)
@@ -2545,7 +2599,7 @@ with tab_visit:
                 with pd.ExcelWriter(buf_xlsx, engine="openpyxl") as writer:
                     visit_df[avail_disp].to_excel(writer, sheet_name="EOS_Master_Log_Enriched", index=False)
                 st.download_button(
-                    "📥 Download Master Visit Excel (Auto-Filled Post_Mon_Avg)",
+                    "📥 Download Master Visit Excel (Auto-Evaluated 3D KPI)",
                     data=buf_xlsx.getvalue(),
                     file_name="Master_Regional_Visit_Enriched.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

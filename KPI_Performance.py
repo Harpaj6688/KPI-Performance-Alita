@@ -630,7 +630,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. DATA LOADERS: KPI CSV + TIMING ADVANCE CSV + ENGPAR EXCEL
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v22"
+CACHE_VERSION = "v23"
 
 NEEDED_KPI_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -932,7 +932,6 @@ def evaluate_rf_geometry(sel_sid: str, eng_df: pd.DataFrame) -> dict:
     ]
     min_tilt = min(tot_tilts) if tot_tilts else 0.0
     avg_tilt = sum(tot_tilts) / max(len(tot_tilts), 1)
-    # Main lobe ground intersection (km); clamp min angle to 0.2 deg when 0 tilt
     main_lobe_km = (h_ant / math.tan(math.radians(max(min_tilt, 0.2)))) / 1000.0
 
     nearest_nbr = None
@@ -955,14 +954,13 @@ def evaluate_rf_geometry(sel_sid: str, eng_df: pd.DataFrame) -> dict:
                 "bearing": round(brng_to_nbr, 1),
             }
 
-            # Check directional beam overlap against neighbors within 5 km
             for _, nr in others[others["Dist_km"] <= 5.0].iterrows():
                 d_km = float(nr["Dist_km"])
                 b_to = initial_bearing_deg(s_lat, s_lon, float(nr["Lat_Final"]), float(nr["Long_Final"]))
                 b_back = (b_to + 180.0) % 360.0
                 target_hits = any(angular_diff_deg(az, b_to) <= (hbw / 2.0) for az in az_list)
                 nbr_azs = parse_slash_floats(nr.get("Azimuth", 0), 0.0)
-                nbr_hbw = float(nr["Horizontal Beam"]) if pd.notna(nr.get("Horizontal Beam")) else 118.0
+                nbr_hbw = float(nr["Horizontal Beam"]) if pd.notna(nr["Horizontal Beam"]) else 118.0
                 nbr_hits_back = any(angular_diff_deg(naz, b_back) <= (nbr_hbw / 2.0) for naz in nbr_azs)
                 if target_hits or nbr_hits_back:
                     overlapping_nbrs.append(
@@ -999,13 +997,37 @@ def evaluate_rf_geometry(sel_sid: str, eng_df: pd.DataFrame) -> dict:
 
 
 def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
+    df_calc = df_source.copy()
+    df_calc["Has_Acc_Data"] = (
+        df_calc["Accessibility (%)"].notna()
+        | (df_calc["RRC Setup SR Denum"].fillna(0) > 0)
+    )
+    df_calc["Has_Ret_Data"] = (
+        df_calc["Retainability (%)"].notna()
+        | (df_calc["Retainability Denum"].fillna(0) > 0)
+    )
+    for z_col in [
+        "User Throughput DL (Mbps)",
+        "Cell Throughput DL (Mbps)",
+        "DL PRB Utilization (%)",
+        "UL PRB Utilization (%)",
+        "Raw_Avg_CQI",
+        "Good CQI (%)",
+        "Max Active User",
+    ]:
+        if z_col in df_calc.columns:
+            df_calc[f"{z_col}_Zero"] = df_calc[z_col].fillna(0.0)
+
     summary = (
-        df_source.groupby(
+        df_calc.groupby(
             ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
             as_index=False,
         )
         .agg(
             Total_Days=("Date_Parsed", "nunique"),
+            Total_Rows=("Date_Parsed", "count"),
+            Acc_Valid_Rows=("Has_Acc_Data", "sum"),
+            Ret_Valid_Rows=("Has_Ret_Data", "sum"),
             Avail_Num=("Availability Num", "sum"),
             Avail_Denum=("Availability Denum", "sum"),
             RRC_Num=("RRC Setup SR Num", "sum"),
@@ -1016,34 +1038,40 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
             S1_Den=("S1 Signaling SR Denum", "sum"),
             Ret_Num=("Retainability Num", "sum"),
             Ret_Den=("Retainability Denum", "sum"),
-            Access_Mean=("Accessibility (%)", "mean"),
-            Retain_Mean=("Retainability (%)", "mean"),
-            Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
-            DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
-            DL_Cell_Thp_Mbps=("Cell Throughput DL (Mbps)", "mean"),
-            DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
-            UL_PRB_Util=("UL PRB Utilization (%)", "mean"),
-            Avg_CQI=("Raw_Avg_CQI", "mean"),
-            Good_CQI=("Good CQI (%)", "mean"),
-            Max_Active_User=("Max Active User", "max"),
-            Down_Days=("Availability (%)", lambda x: int((x == 0).sum())),
+            Access_Mean=("Accessibility (%)", lambda x: x.fillna(0.0).mean()),
+            Retain_Mean=("Retainability (%)", lambda x: x.fillna(0.0).mean()),
+            Payload_GB=("Traffic/Payload (MB)", lambda x: x.fillna(0.0).sum() / 1024),
+            DL_Thp_Mbps=("User Throughput DL (Mbps)_Zero", "mean"),
+            DL_Cell_Thp_Mbps=("Cell Throughput DL (Mbps)_Zero", "mean"),
+            DL_PRB_Util=("DL PRB Utilization (%)_Zero", "mean"),
+            UL_PRB_Util=("UL PRB Utilization (%)_Zero", "mean"),
+            Avg_CQI=("Raw_Avg_CQI_Zero", "mean"),
+            Good_CQI=("Good CQI (%)_Zero", "mean"),
+            Max_Active_User=("Max Active User_Zero", "max"),
+            Down_Days=("Availability (%)", lambda x: int((x.fillna(0.0) == 0).sum())),
             Flap_Days=("Availability (%)", lambda x: int(((x > 0) & (x < 95.0)).sum())),
         )
     )
 
+    acc_cov_ratio = summary["Acc_Valid_Rows"] / summary["Total_Rows"].replace(0, nan_val)
+    ret_cov_ratio = summary["Ret_Valid_Rows"] / summary["Total_Rows"].replace(0, nan_val)
+
     summary["Availability (%)"] = pd.to_numeric(
         summary["Avail_Num"] / summary["Avail_Denum"].replace(0, nan_val) * 100, errors="coerce"
-    ).round(2)
+    ).fillna(0.0).round(2)
 
     summary["RRC SR (%)"] = pd.to_numeric(
-        summary["RRC_Num"] / summary["RRC_Den"].replace(0, nan_val) * 100, errors="coerce"
-    ).round(2)
+        (summary["RRC_Num"] / summary["RRC_Den"].replace(0, nan_val) * 100) * acc_cov_ratio,
+        errors="coerce",
+    ).fillna(0.0).round(2)
     summary["ERAB SR (%)"] = pd.to_numeric(
-        summary["ERAB_Num"] / summary["ERAB_Den"].replace(0, nan_val) * 100, errors="coerce"
-    ).round(2)
+        (summary["ERAB_Num"] / summary["ERAB_Den"].replace(0, nan_val) * 100) * acc_cov_ratio,
+        errors="coerce",
+    ).fillna(0.0).round(2)
     summary["S1 SR (%)"] = pd.to_numeric(
-        summary["S1_Num"] / summary["S1_Den"].replace(0, nan_val) * 100, errors="coerce"
-    ).round(2)
+        (summary["S1_Num"] / summary["S1_Den"].replace(0, nan_val) * 100) * acc_cov_ratio,
+        errors="coerce",
+    ).fillna(0.0).round(2)
 
     summary["RRC Fail"] = (summary["RRC_Den"] - summary["RRC_Num"]).clip(lower=0).fillna(0).astype(int)
     summary["ERAB Fail"] = (summary["ERAB_Den"] - summary["ERAB_Num"]).clip(lower=0).fillna(0).astype(int)
@@ -1055,21 +1083,22 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
         * (summary["ERAB_Num"] / summary["ERAB_Den"].replace(0, nan_val))
         * (summary["S1_Num"] / summary["S1_Den"].replace(0, nan_val))
         * 100
+        * acc_cov_ratio
     )
-    summary["Accessibility (%)"] = pd.to_numeric(w_acc.fillna(summary["Access_Mean"]), errors="coerce").round(2)
+    summary["Accessibility (%)"] = pd.to_numeric(w_acc.fillna(summary["Access_Mean"]), errors="coerce").fillna(0.0).round(2)
 
-    w_ret = summary["Ret_Num"] / summary["Ret_Den"].replace(0, nan_val) * 100
-    summary["Retainability (%)"] = pd.to_numeric(w_ret.fillna(summary["Retain_Mean"]), errors="coerce").round(2)
+    w_ret = (summary["Ret_Num"] / summary["Ret_Den"].replace(0, nan_val) * 100) * ret_cov_ratio
+    summary["Retainability (%)"] = pd.to_numeric(w_ret.fillna(summary["Retain_Mean"]), errors="coerce").fillna(0.0).round(2)
     summary["eRAB Drop Rate (%)"] = (100.0 - summary["Retainability (%)"]).clip(lower=0).round(2)
 
-    summary["Payload (GB)"] = pd.to_numeric(summary["Payload_GB"], errors="coerce").round(2)
-    summary["DL Thp (Mbps)"] = pd.to_numeric(summary["DL_Thp_Mbps"], errors="coerce").round(2)
-    summary["DL Cell Thp (Mbps)"] = pd.to_numeric(summary["DL_Cell_Thp_Mbps"], errors="coerce").round(2)
-    summary["DL PRB (%)"] = pd.to_numeric(summary["DL_PRB_Util"], errors="coerce").round(2)
-    summary["UL PRB (%)"] = pd.to_numeric(summary["UL_PRB_Util"], errors="coerce").round(2)
-    summary["Avg CQI"] = pd.to_numeric(summary["Avg_CQI"], errors="coerce").round(2)
-    summary["Good CQI (%)"] = pd.to_numeric(summary["Good_CQI"], errors="coerce").round(2)
-    summary["Max Active User"] = pd.to_numeric(summary["Max_Active_User"], errors="coerce").round(0)
+    summary["Payload (GB)"] = pd.to_numeric(summary["Payload_GB"], errors="coerce").fillna(0.0).round(2)
+    summary["DL Thp (Mbps)"] = pd.to_numeric(summary["DL_Thp_Mbps"], errors="coerce").fillna(0.0).round(2)
+    summary["DL Cell Thp (Mbps)"] = pd.to_numeric(summary["DL_Cell_Thp_Mbps"], errors="coerce").fillna(0.0).round(2)
+    summary["DL PRB (%)"] = pd.to_numeric(summary["DL_PRB_Util"], errors="coerce").fillna(0.0).round(2)
+    summary["UL PRB (%)"] = pd.to_numeric(summary["UL_PRB_Util"], errors="coerce").fillna(0.0).round(2)
+    summary["Avg CQI"] = pd.to_numeric(summary["Avg_CQI"], errors="coerce").fillna(0.0).round(2)
+    summary["Good CQI (%)"] = pd.to_numeric(summary["Good_CQI"], errors="coerce").fillna(0.0).round(2)
+    summary["Max Active User"] = pd.to_numeric(summary["Max_Active_User"], errors="coerce").fillna(0).round(0)
     summary["Prov"] = summary["Provinsi"].map(lambda p: PROV_SHORT.get(p, p))
     summary["Label"] = summary["Site ID"] + " (" + summary["Site Name"].str[:14] + ")"
     return summary
@@ -1109,7 +1138,10 @@ def diagnose_site_rca(row, eng_df: pd.DataFrame) -> pd.Series:
             else "Maintain parameter & monitoring"
         )
     else:
-        if weakest_acc_comp == "S1 Signaling SR" or (s1 < 98.0 and s1 <= erab):
+        if av < 95.0 and (down_d > 0 or flap_d > 0):
+            acc_rca = f"Impacted by Cell Outage / Sitedown ({down_d}/{tot_d} Hari Down)"
+            acc_action = "Pulihkan Availability & kestabilan power/transmisi; evaluasi parameter RF setelah on-air"
+        elif weakest_acc_comp == "S1 Signaling SR" or (s1 < 98.0 and s1 <= erab):
             acc_rca = "Satellite / S1 Backhaul Instability (Jitter / Packet Loss)"
             acc_action = "Cek latency/packet loss VSAT & S1-MME link stability"
         elif dl_prb >= 70.0 or users >= 60:
@@ -1985,37 +2017,48 @@ with tab_site:
 
     st.info(f"**Scope Grafik KPI:** {scope_title}")
 
+    # Scoreboard calculations: empty/down rows count as 0 in the total denominator (pembagi)
+    total_site_rows = max(len(site_df), 1)
+    acc_valid_rows = int(
+        (site_df["Accessibility (%)"].notna() | (site_df["RRC Setup SR Denum"].fillna(0) > 0)).sum()
+    )
+    ret_valid_rows = int(
+        (site_df["Retainability (%)"].notna() | (site_df["Retainability Denum"].fillna(0) > 0)).sum()
+    )
+    acc_denom_factor = acc_valid_rows / total_site_rows
+    ret_denom_factor = ret_valid_rows / total_site_rows
+
     s_avail = (site_df["Availability Num"].sum() / max(site_df["Availability Denum"].sum(), 1)) * 100
     s_rrc = site_df["RRC Setup SR Num"].sum() / max(site_df["RRC Setup SR Denum"].sum(), 1)
     s_erab = site_df["ERAB Setup SR Num"].sum() / max(site_df["ERAB Setup SR Denum"].sum(), 1)
     s_s1 = site_df["S1 Signaling SR Num"].sum() / max(site_df["S1 Signaling SR Denum"].sum(), 1)
-    s_access = (s_rrc * s_erab * s_s1) * 100
-    s_retain = (site_df["Retainability Num"].sum() / max(site_df["Retainability Denum"].sum(), 1)) * 100
-    s_payload_gb = site_df["Traffic/Payload (MB)"].sum() / 1024
-    s_dl_usr_thp = site_df["User Throughput DL (Mbps)"].mean()
-    s_dl_cell_thp = site_df["Cell Throughput DL (Mbps)"].mean()
-    s_dl_prb = site_df["DL PRB Utilization (%)"].mean()
-    s_max_users = site_df["Max Active User"].max()
+    s_access = (s_rrc * s_erab * s_s1) * 100 * acc_denom_factor
+    s_retain = (site_df["Retainability Num"].sum() / max(site_df["Retainability Denum"].sum(), 1)) * 100 * ret_denom_factor
+    s_payload_gb = site_df["Traffic/Payload (MB)"].fillna(0.0).sum() / 1024
+    s_dl_usr_thp = site_df["User Throughput DL (Mbps)"].fillna(0.0).mean()
+    s_dl_cell_thp = site_df["Cell Throughput DL (Mbps)"].fillna(0.0).mean()
+    s_dl_prb = site_df["DL PRB Utilization (%)"].fillna(0.0).mean()
+    s_max_users = site_df["Max Active User"].fillna(0).max()
 
     if site_df["Raw_Avg_CQI"].notna().any():
         cqi_card_label = "Avg CQI (Score)"
-        s_cqi_val = site_df["Raw_Avg_CQI"].mean()
-        cqi_card_str = f"{s_cqi_val:.2f}" if pd.notna(s_cqi_val) else "0.00"
+        s_cqi_val = site_df["Raw_Avg_CQI"].fillna(0.0).mean()
+        cqi_card_str = f"{s_cqi_val:.2f}"
     else:
         cqi_card_label = "Good CQI (%)"
-        s_cqi_val = site_df["Good CQI (%)"].mean()
-        cqi_card_str = f"{s_cqi_val:.1f}%" if pd.notna(s_cqi_val) else "0.0%"
+        s_cqi_val = site_df["Good CQI (%)"].fillna(0.0).mean()
+        cqi_card_str = f"{s_cqi_val:.1f}%"
 
     k1, k2, k3, k4, k5, k6, k7, k8, k9 = st.columns(9)
     k1.metric("Availability (%)", f"{s_avail:.2f}%")
     k2.metric("Accessibility (%)", f"{s_access:.2f}%")
     k3.metric("Retainability (%)", f"{s_retain:.2f}%")
     k4.metric("Total Payload (GB)", f"{s_payload_gb:,.1f} GB")
-    k5.metric("DL User Thp (Mbps)", f"{s_dl_usr_thp:.2f} Mbps" if pd.notna(s_dl_usr_thp) else "0.00 Mbps")
-    k6.metric("DL Cell Thp (Mbps)", f"{s_dl_cell_thp:.2f} Mbps" if pd.notna(s_dl_cell_thp) else "0.00 Mbps")
-    k7.metric("DL PRB Util (%)", f"{s_dl_prb:.1f}%" if pd.notna(s_dl_prb) else "0.0%")
+    k5.metric("DL User Thp (Mbps)", f"{s_dl_usr_thp:.2f} Mbps")
+    k6.metric("DL Cell Thp (Mbps)", f"{s_dl_cell_thp:.2f} Mbps")
+    k7.metric("DL PRB Util (%)", f"{s_dl_prb:.1f}%")
     k8.metric(cqi_card_label, cqi_card_str)
-    k9.metric("Max Active User (User)", f"{int(s_max_users):,}" if pd.notna(s_max_users) else "0")
+    k9.metric("Max Active User (User)", f"{int(s_max_users):,}")
 
     st.markdown("")
 
@@ -2037,9 +2080,24 @@ with tab_site:
         if thp_col not in site_df.columns:
             site_df[thp_col] = nan_val
 
+    site_df["Has_Acc_Row"] = (
+        site_df["Accessibility (%)"].notna() | (site_df["RRC Setup SR Denum"].fillna(0) > 0)
+    )
+    site_df["Has_Ret_Row"] = (
+        site_df["Retainability (%)"].notna() | (site_df["Retainability Denum"].fillna(0) > 0)
+    )
+    site_df["Max_User_Zero"] = site_df["Max Active User"].fillna(0)
+    site_df["DL_PRB_Zero"] = site_df["DL PRB Utilization (%)"].fillna(0.0)
+    site_df["UL_PRB_Zero"] = site_df["UL PRB Utilization (%)"].fillna(0.0)
+    site_df["Cell_DL_Zero"] = site_df["Cell Throughput DL (Mbps)"].fillna(0.0)
+    site_df["User_DL_Zero"] = site_df["User Throughput DL (Mbps)"].fillna(0.0)
+
     ts_df = (
         site_df.groupby(["Time_Sort", "Time_Label"], as_index=False)
         .agg(
+            Total_Rows=("Date_Parsed", "count"),
+            Acc_Valid=("Has_Acc_Row", "sum"),
+            Ret_Valid=("Has_Ret_Row", "sum"),
             Avail_Num=("Availability Num", "sum"),
             Avail_Den=("Availability Denum", "sum"),
             RRC_Num=("RRC Setup SR Num", "sum"),
@@ -2050,34 +2108,40 @@ with tab_site:
             S1_Den=("S1 Signaling SR Denum", "sum"),
             Ret_Num=("Retainability Num", "sum"),
             Ret_Den=("Retainability Denum", "sum"),
-            Max_Active_User=("Max Active User", "max"),
-            Total_Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
-            DL_PRB=("DL PRB Utilization (%)", "mean"),
-            Cell_DL_Thp=("Cell Throughput DL (Mbps)", "mean"),
-            User_DL_Thp=("User Throughput DL (Mbps)", "mean"),
-            UL_PRB=("UL PRB Utilization (%)", "mean"),
+            Max_Active_User=("Max_User_Zero", "max"),
+            Total_Payload_GB=("Traffic/Payload (MB)", lambda x: x.fillna(0.0).sum() / 1024),
+            DL_PRB=("DL_PRB_Zero", "mean"),
+            Cell_DL_Thp=("Cell_DL_Zero", "mean"),
+            User_DL_Thp=("User_DL_Zero", "mean"),
+            UL_PRB=("UL_PRB_Zero", "mean"),
         )
         .sort_values("Time_Sort")
     )
 
+    ts_acc_factor = ts_df["Acc_Valid"] / ts_df["Total_Rows"].replace(0, nan_val)
+    ts_ret_factor = ts_df["Ret_Valid"] / ts_df["Total_Rows"].replace(0, nan_val)
+
     ts_df["Availability (%)"] = pd.to_numeric(
         ts_df["Avail_Num"] / ts_df["Avail_Den"].replace(0, nan_val) * 100, errors="coerce"
-    ).round(2)
+    ).fillna(0.0).round(2)
 
     rrc_t = ts_df["RRC_Num"] / ts_df["RRC_Den"].replace(0, nan_val)
     erab_t = ts_df["ERAB_Num"] / ts_df["ERAB_Den"].replace(0, nan_val)
     s1_t = ts_df["S1_Num"] / ts_df["S1_Den"].replace(0, nan_val)
-    ts_df["Accessibility (%)"] = pd.to_numeric(rrc_t * erab_t * s1_t * 100, errors="coerce").round(3)
+    ts_df["Accessibility (%)"] = pd.to_numeric(
+        rrc_t * erab_t * s1_t * 100 * ts_acc_factor, errors="coerce"
+    ).fillna(0.0).round(3)
 
     ts_df["Retainability (%)"] = pd.to_numeric(
-        ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, nan_val) * 100, errors="coerce"
-    ).round(3)
+        (ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, nan_val) * 100) * ts_ret_factor, errors="coerce"
+    ).fillna(0.0).round(3)
 
-    ts_df["Total Payload (GB)"] = pd.to_numeric(ts_df["Total_Payload_GB"], errors="coerce").round(2)
-    ts_df["DL PRB (%)"] = pd.to_numeric(ts_df["DL_PRB"], errors="coerce").round(2)
-    ts_df["UL PRB (%)"] = pd.to_numeric(ts_df["UL_PRB"], errors="coerce").round(2)
-    ts_df["Cell_DL_Thp_Plot"] = pd.to_numeric(ts_df["Cell_DL_Thp"], errors="coerce").round(2)
-    ts_df["User_DL_Thp_Plot"] = pd.to_numeric(ts_df["User_DL_Thp"], errors="coerce").round(2)
+    ts_df["Max_Active_User"] = pd.to_numeric(ts_df["Max_Active_User"], errors="coerce").fillna(0)
+    ts_df["Total Payload (GB)"] = pd.to_numeric(ts_df["Total_Payload_GB"], errors="coerce").fillna(0.0).round(2)
+    ts_df["DL PRB (%)"] = pd.to_numeric(ts_df["DL_PRB"], errors="coerce").fillna(0.0).round(2)
+    ts_df["UL PRB (%)"] = pd.to_numeric(ts_df["UL_PRB"], errors="coerce").fillna(0.0).round(2)
+    ts_df["Cell_DL_Thp_Plot"] = pd.to_numeric(ts_df["Cell_DL_Thp"], errors="coerce").fillna(0.0).round(2)
+    ts_df["User_DL_Thp_Plot"] = pd.to_numeric(ts_df["User_DL_Thp"], errors="coerce").fillna(0.0).round(2)
 
     def render_kpi_chart(df_plot, y_col, title_text, chart_type="line", baseline=None, y_fmt=".2f"):
         fig = go.Figure()
@@ -2101,7 +2165,7 @@ with tab_site:
                     mode="lines+markers" if len(df_plot) <= 35 else "lines",
                     line=dict(color="#3B6998", width=2.2),
                     marker=dict(size=5, color="#3B6998"),
-                    connectgaps=False,
+                    connectgaps=True,
                     hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}}</b><extra></extra>",
                 )
             )
@@ -2412,7 +2476,11 @@ with tab_analisa:
             st.stop()
 
         s_rec = site_row_df.iloc[0]
-        s_daily_df = an_df[an_df["Site ID"] == sel_sid].sort_values("Date_Parsed")
+        s_daily_df = an_df[an_df["Site ID"] == sel_sid].sort_values("Date_Parsed").copy()
+        s_daily_df["Availability (%)"] = s_daily_df["Availability (%)"].fillna(0.0)
+        s_daily_df["Accessibility (%)"] = s_daily_df["Accessibility (%)"].fillna(0.0)
+        s_daily_df["Retainability (%)"] = s_daily_df["Retainability (%)"].fillna(0.0)
+
         s_ta_df = ta_period_df[ta_period_df["Site ID"] == sel_sid] if not ta_period_df.empty else pd.DataFrame()
         ta_stats = compute_ta_summary_for_site(s_ta_df)
         rf_geo = evaluate_rf_geometry(sel_sid, engpar_df)
@@ -2467,7 +2535,6 @@ with tab_analisa:
         nearest_nbr = rf_geo.get("nearest_nbr") if has_engpar else None
         overlapping_nbrs = rf_geo.get("overlapping_nbrs", []) if has_engpar else []
 
-        # Check A: Physical & Traffic Overshoot Analysis
         if has_engpar and (rf_geo["phys_overshoot"] or far_ta >= 15.0 or ext_ta >= 5.0):
             ov_badge = "<span class='badge-crit'>TERDETEKSI OVERSHOOT</span>"
             nbr_cmp_txt = (
@@ -2495,7 +2562,6 @@ with tab_analisa:
             )
         findings_html.append(f"<li>{ov_badge} <b>Analisa Overshoot Coverage:</b> {ov_desc}</li>")
 
-        # Check B: Directional Neighbor Overlapping & RF Interference
         if has_engpar and (overlapping_nbrs or (s_rec["Good CQI (%)"] < 75.0 and s_rec["DL PRB (%)"] < 50.0)):
             ol_badge = "<span class='badge-warn'>TERDETEKSI OVERLAPPING / SURROUNDING SPILLOVER</span>"
             if overlapping_nbrs:
@@ -2519,7 +2585,6 @@ with tab_analisa:
             ol_desc = f"{nbr_txt}Isolasi beam antar sektor terjaga dengan Good CQI <b>{s_rec['Good CQI (%)']:.1f}%</b>."
         findings_html.append(f"<li>{ol_badge} <b>Analisa Overlapping & Surrounding Site:</b> {ol_desc}</li>")
 
-        # Check C: Category-Specific Deep Root Cause
         if an_category in ("All Categories", "Availability"):
             av_cls = "badge-ok" if s_rec["Availability (%)"] >= sla_threshold else ("badge-crit" if s_rec["Availability (%)"] == 0 else "badge-warn")
             power_info = f" | Power: <b>{html.escape(str(eng_rec['Tipe Power']))}</b>" if has_engpar and pd.notna(eng_rec.get("Tipe Power")) else ""
@@ -2728,7 +2793,6 @@ with tab_analisa:
                     max_x_m = min(max(main_dist_m * 1.15, nbr_m * 1.4, ta_p90_m * 1.4, 1500.0), 10000.0)
 
                     fig_gnet = go.Figure()
-                    # Tower mast
                     fig_gnet.add_trace(
                         go.Scatter(
                             x=[0, 0],
@@ -2739,7 +2803,6 @@ with tab_analisa:
                             marker=dict(size=7, color="#F37021"),
                         )
                     )
-                    # Shaded 3dB vertical beam wedge
                     fig_gnet.add_trace(
                         go.Scatter(
                             x=[0, lower_dist_m, upper_dist_m, 0],
@@ -2755,7 +2818,6 @@ with tab_analisa:
                             name="3dB Vertical Beamwidth",
                         )
                     )
-                    # Upper 3dB ray
                     y_up_end = 0.0 if upper_3db_ang > 0.25 else max(0.0, h_ant_val - max_x_m * math.tan(math.radians(upper_3db_ang)))
                     x_up_end = upper_dist_m if upper_3db_ang > 0.25 else max_x_m
                     fig_gnet.add_trace(
@@ -2767,7 +2829,6 @@ with tab_analisa:
                             line=dict(color="#E15759", width=1.6, dash="dash"),
                         )
                     )
-                    # Main Lobe ray
                     fig_gnet.add_trace(
                         go.Scatter(
                             x=[0, main_dist_m],
@@ -2778,7 +2839,6 @@ with tab_analisa:
                             marker=dict(size=6, color="#1B3281"),
                         )
                     )
-                    # Lower 3dB ray
                     fig_gnet.add_trace(
                         go.Scatter(
                             x=[0, lower_dist_m],
@@ -2788,7 +2848,6 @@ with tab_analisa:
                             line=dict(color="#59A14F", width=1.6, dash="dot"),
                         )
                     )
-                    # Overlay actual UE P90 TA distance marker
                     if ta_stats:
                         fig_gnet.add_vline(
                             x=min(ta_p90_m, max_x_m),
@@ -2799,7 +2858,6 @@ with tab_analisa:
                             annotation_position="top left",
                             annotation_font=dict(size=9, color="#7C3AED"),
                         )
-                    # Overlay Nearest Neighbor distance marker
                     if nearest_nbr and nbr_m <= max_x_m:
                         fig_gnet.add_vline(
                             x=nbr_m,
@@ -2924,12 +2982,20 @@ with tab_analisa:
     # MODE B: ALL SITES NETWORK-WIDE ROOT CAUSE OVERVIEW
     # =====================================================
     else:
+        total_an_rows = max(len(an_df), 1)
+        an_acc_valid = int(
+            (an_df["Accessibility (%)"].notna() | (an_df["RRC Setup SR Denum"].fillna(0) > 0)).sum()
+        )
+        an_ret_valid = int(
+            (an_df["Retainability (%)"].notna() | (an_df["Retainability Denum"].fillna(0) > 0)).sum()
+        )
+
         net_avail = (an_df["Availability Num"].sum() / max(an_df["Availability Denum"].sum(), 1)) * 100
         net_rrc = (an_df["RRC Setup SR Num"].sum() / max(an_df["RRC Setup SR Denum"].sum(), 1)) * 100
         net_erab = (an_df["ERAB Setup SR Num"].sum() / max(an_df["ERAB Setup SR Denum"].sum(), 1)) * 100
         net_s1 = (an_df["S1 Signaling SR Num"].sum() / max(an_df["S1 Signaling SR Denum"].sum(), 1)) * 100
-        net_acc = (net_rrc / 100.0) * (net_erab / 100.0) * (net_s1 / 100.0) * 100.0
-        net_ret = (an_df["Retainability Num"].sum() / max(an_df["Retainability Denum"].sum(), 1)) * 100
+        net_acc = (net_rrc / 100.0) * (net_erab / 100.0) * (net_s1 / 100.0) * 100.0 * (an_acc_valid / total_an_rows)
+        net_ret = (an_df["Retainability Num"].sum() / max(an_df["Retainability Denum"].sum(), 1)) * 100 * (an_ret_valid / total_an_rows)
         net_erab_drop = max(0.0, 100.0 - net_ret)
 
         tot_rrc_fail = int(rca_sites["RRC Fail"].sum())

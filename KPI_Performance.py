@@ -630,7 +630,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. DATA LOADERS: KPI CSV + TIMING ADVANCE CSV + ENGPAR EXCEL
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v23"
+CACHE_VERSION = "v24"
 
 NEEDED_KPI_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -853,6 +853,20 @@ if filtered_df.empty:
 nan_val = float("nan")
 
 
+def get_valid_acc_mask(df_in: pd.DataFrame) -> pd.Series:
+    """Rows where Availability > 0 and Accessibility has valid non-zero data."""
+    avail_ok = df_in["Availability (%)"].fillna(0.0) > 0
+    acc_ok = (df_in["Accessibility (%)"].fillna(0.0) > 0) | (df_in["RRC Setup SR Denum"].fillna(0.0) > 0)
+    return avail_ok & acc_ok
+
+
+def get_valid_ret_mask(df_in: pd.DataFrame) -> pd.Series:
+    """Rows where Availability > 0 and Retainability has valid non-zero data."""
+    avail_ok = df_in["Availability (%)"].fillna(0.0) > 0
+    ret_ok = (df_in["Retainability (%)"].fillna(0.0) > 0) | (df_in["Retainability Denum"].fillna(0.0) > 0)
+    return avail_ok & ret_ok
+
+
 def compute_ta_summary_for_site(ta_df_sub: pd.DataFrame) -> dict | None:
     if ta_df_sub.empty:
         return None
@@ -998,14 +1012,22 @@ def evaluate_rf_geometry(sel_sid: str, eng_df: pd.DataFrame) -> dict:
 
 def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
     df_calc = df_source.copy()
-    df_calc["Has_Acc_Data"] = (
-        df_calc["Accessibility (%)"].notna()
-        | (df_calc["RRC Setup SR Denum"].fillna(0) > 0)
-    )
-    df_calc["Has_Ret_Data"] = (
-        df_calc["Retainability (%)"].notna()
-        | (df_calc["Retainability Denum"].fillna(0) > 0)
-    )
+    valid_acc = get_valid_acc_mask(df_calc)
+    valid_ret = get_valid_ret_mask(df_calc)
+
+    # Mask Accessibility & Retainability components on rows where Availability is 0 or empty
+    df_calc["RRC_Num_Act"] = df_calc["RRC Setup SR Num"].where(valid_acc, nan_val)
+    df_calc["RRC_Den_Act"] = df_calc["RRC Setup SR Denum"].where(valid_acc, nan_val)
+    df_calc["ERAB_Num_Act"] = df_calc["ERAB Setup SR Num"].where(valid_acc, nan_val)
+    df_calc["ERAB_Den_Act"] = df_calc["ERAB Setup SR Denum"].where(valid_acc, nan_val)
+    df_calc["S1_Num_Act"] = df_calc["S1 Signaling SR Num"].where(valid_acc, nan_val)
+    df_calc["S1_Den_Act"] = df_calc["S1 Signaling SR Denum"].where(valid_acc, nan_val)
+    df_calc["Acc_Pct_Act"] = df_calc["Accessibility (%)"].where(valid_acc & (df_calc["Accessibility (%)"] > 0), nan_val)
+
+    df_calc["Ret_Num_Act"] = df_calc["Retainability Num"].where(valid_ret, nan_val)
+    df_calc["Ret_Den_Act"] = df_calc["Retainability Denum"].where(valid_ret, nan_val)
+    df_calc["Ret_Pct_Act"] = df_calc["Retainability (%)"].where(valid_ret & (df_calc["Retainability (%)"] > 0), nan_val)
+
     for z_col in [
         "User Throughput DL (Mbps)",
         "Cell Throughput DL (Mbps)",
@@ -1026,20 +1048,18 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
         .agg(
             Total_Days=("Date_Parsed", "nunique"),
             Total_Rows=("Date_Parsed", "count"),
-            Acc_Valid_Rows=("Has_Acc_Data", "sum"),
-            Ret_Valid_Rows=("Has_Ret_Data", "sum"),
             Avail_Num=("Availability Num", "sum"),
             Avail_Denum=("Availability Denum", "sum"),
-            RRC_Num=("RRC Setup SR Num", "sum"),
-            RRC_Den=("RRC Setup SR Denum", "sum"),
-            ERAB_Num=("ERAB Setup SR Num", "sum"),
-            ERAB_Den=("ERAB Setup SR Denum", "sum"),
-            S1_Num=("S1 Signaling SR Num", "sum"),
-            S1_Den=("S1 Signaling SR Denum", "sum"),
-            Ret_Num=("Retainability Num", "sum"),
-            Ret_Den=("Retainability Denum", "sum"),
-            Access_Mean=("Accessibility (%)", lambda x: x.fillna(0.0).mean()),
-            Retain_Mean=("Retainability (%)", lambda x: x.fillna(0.0).mean()),
+            RRC_Num=("RRC_Num_Act", "sum"),
+            RRC_Den=("RRC_Den_Act", "sum"),
+            ERAB_Num=("ERAB_Num_Act", "sum"),
+            ERAB_Den=("ERAB_Den_Act", "sum"),
+            S1_Num=("S1_Num_Act", "sum"),
+            S1_Den=("S1_Den_Act", "sum"),
+            Ret_Num=("Ret_Num_Act", "sum"),
+            Ret_Den=("Ret_Den_Act", "sum"),
+            Access_Mean=("Acc_Pct_Act", "mean"),
+            Retain_Mean=("Ret_Pct_Act", "mean"),
             Payload_GB=("Traffic/Payload (MB)", lambda x: x.fillna(0.0).sum() / 1024),
             DL_Thp_Mbps=("User Throughput DL (Mbps)_Zero", "mean"),
             DL_Cell_Thp_Mbps=("Cell Throughput DL (Mbps)_Zero", "mean"),
@@ -1053,25 +1073,20 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
         )
     )
 
-    acc_cov_ratio = summary["Acc_Valid_Rows"] / summary["Total_Rows"].replace(0, nan_val)
-    ret_cov_ratio = summary["Ret_Valid_Rows"] / summary["Total_Rows"].replace(0, nan_val)
-
     summary["Availability (%)"] = pd.to_numeric(
         summary["Avail_Num"] / summary["Avail_Denum"].replace(0, nan_val) * 100, errors="coerce"
     ).fillna(0.0).round(2)
 
+    # Accessibility & Retainability are calculated strictly from valid on-air samples (NaN if no active rows)
     summary["RRC SR (%)"] = pd.to_numeric(
-        (summary["RRC_Num"] / summary["RRC_Den"].replace(0, nan_val) * 100) * acc_cov_ratio,
-        errors="coerce",
-    ).fillna(0.0).round(2)
+        summary["RRC_Num"] / summary["RRC_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
     summary["ERAB SR (%)"] = pd.to_numeric(
-        (summary["ERAB_Num"] / summary["ERAB_Den"].replace(0, nan_val) * 100) * acc_cov_ratio,
-        errors="coerce",
-    ).fillna(0.0).round(2)
+        summary["ERAB_Num"] / summary["ERAB_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
     summary["S1 SR (%)"] = pd.to_numeric(
-        (summary["S1_Num"] / summary["S1_Den"].replace(0, nan_val) * 100) * acc_cov_ratio,
-        errors="coerce",
-    ).fillna(0.0).round(2)
+        summary["S1_Num"] / summary["S1_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
 
     summary["RRC Fail"] = (summary["RRC_Den"] - summary["RRC_Num"]).clip(lower=0).fillna(0).astype(int)
     summary["ERAB Fail"] = (summary["ERAB_Den"] - summary["ERAB_Num"]).clip(lower=0).fillna(0).astype(int)
@@ -1083,12 +1098,14 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
         * (summary["ERAB_Num"] / summary["ERAB_Den"].replace(0, nan_val))
         * (summary["S1_Num"] / summary["S1_Den"].replace(0, nan_val))
         * 100
-        * acc_cov_ratio
     )
-    summary["Accessibility (%)"] = pd.to_numeric(w_acc.fillna(summary["Access_Mean"]), errors="coerce").fillna(0.0).round(2)
+    summary["Accessibility (%)"] = pd.to_numeric(w_acc.fillna(summary["Access_Mean"]), errors="coerce").round(2)
+    summary.loc[(summary["Availability (%)"] <= 0) | (summary["Accessibility (%)"] <= 0), "Accessibility (%)"] = nan_val
 
-    w_ret = (summary["Ret_Num"] / summary["Ret_Den"].replace(0, nan_val) * 100) * ret_cov_ratio
-    summary["Retainability (%)"] = pd.to_numeric(w_ret.fillna(summary["Retain_Mean"]), errors="coerce").fillna(0.0).round(2)
+    w_ret = summary["Ret_Num"] / summary["Ret_Den"].replace(0, nan_val) * 100
+    summary["Retainability (%)"] = pd.to_numeric(w_ret.fillna(summary["Retain_Mean"]), errors="coerce").round(2)
+    summary.loc[(summary["Availability (%)"] <= 0) | (summary["Retainability (%)"] <= 0), "Retainability (%)"] = nan_val
+
     summary["eRAB Drop Rate (%)"] = (100.0 - summary["Retainability (%)"]).clip(lower=0).round(2)
 
     summary["Payload (GB)"] = pd.to_numeric(summary["Payload_GB"], errors="coerce").fillna(0.0).round(2)
@@ -1110,9 +1127,9 @@ def diagnose_site_rca(row, eng_df: pd.DataFrame) -> pd.Series:
     has_phys_overshoot = rf_geo.get("phys_overshoot", False)
     has_nbr_overlap = len(rf_geo.get("overlapping_nbrs", [])) > 0
 
-    av = row["Availability (%)"] if pd.notna(row["Availability (%)"]) else 100.0
-    acc = row["Accessibility (%)"] if pd.notna(row["Accessibility (%)"]) else 100.0
-    ret = row["Retainability (%)"] if pd.notna(row["Retainability (%)"]) else 100.0
+    av = row["Availability (%)"] if pd.notna(row["Availability (%)"]) else 0.0
+    acc = row["Accessibility (%)"] if pd.notna(row["Accessibility (%)"]) else nan_val
+    ret = row["Retainability (%)"] if pd.notna(row["Retainability (%)"]) else nan_val
 
     rrc = row["RRC SR (%)"] if pd.notna(row["RRC SR (%)"]) else 100.0
     erab = row["ERAB SR (%)"] if pd.notna(row["ERAB SR (%)"]) else 100.0
@@ -1130,7 +1147,10 @@ def diagnose_site_rca(row, eng_df: pd.DataFrame) -> pd.Series:
     weakest_acc_comp = min(comp_map, key=comp_map.get)
     weakest_acc_val = comp_map[weakest_acc_comp]
 
-    if acc >= 95.0:
+    if pd.isna(acc) or av <= 0:
+        acc_rca = "Excluded (Full Sitedown / No Active Data)"
+        acc_action = "Pulihkan Availability site terlebih dahulu sebelum evaluasi Accessibility"
+    elif acc >= 95.0:
         acc_rca = "Normal (>= 95%)"
         acc_action = (
             "Normal (>=95%), namun disarankan RET down-tilt 1°–2° untuk cegah overshoot ke neighbor"
@@ -1138,10 +1158,7 @@ def diagnose_site_rca(row, eng_df: pd.DataFrame) -> pd.Series:
             else "Maintain parameter & monitoring"
         )
     else:
-        if av < 95.0 and (down_d > 0 or flap_d > 0):
-            acc_rca = f"Impacted by Cell Outage / Sitedown ({down_d}/{tot_d} Hari Down)"
-            acc_action = "Pulihkan Availability & kestabilan power/transmisi; evaluasi parameter RF setelah on-air"
-        elif weakest_acc_comp == "S1 Signaling SR" or (s1 < 98.0 and s1 <= erab):
+        if weakest_acc_comp == "S1 Signaling SR" or (s1 < 98.0 and s1 <= erab):
             acc_rca = "Satellite / S1 Backhaul Instability (Jitter / Packet Loss)"
             acc_action = "Cek latency/packet loss VSAT & S1-MME link stability"
         elif dl_prb >= 70.0 or users >= 60:
@@ -1163,14 +1180,14 @@ def diagnose_site_rca(row, eng_df: pd.DataFrame) -> pd.Series:
                 "audit timer T300/T302 / trace cause code FiberHome"
             )
 
-    if ret >= 95.0:
+    if pd.isna(ret) or av <= 0:
+        ret_rca = "Excluded (Full Sitedown / No Active Data)"
+        ret_action = "Pulihkan Availability site terlebih dahulu sebelum evaluasi Retainability"
+    elif ret >= 95.0:
         ret_rca = "Normal (>= 95%)"
         ret_action = "Maintain parameter & monitoring"
     else:
-        if av < 98.0 and (down_d > 0 or flap_d > 0):
-            ret_rca = "Abrupt Cell Outage / Power Reset (Session Terputus)"
-            ret_action = "Investigasi kestabilan power supply / rectifier / VSAT modem"
-        elif s1 < 98.5:
+        if s1 < 98.5:
             ret_rca = "Satellite / S1 Link Drop (Transport Release)"
             ret_action = "Periksa link satelit (rain fade / modem reset) & S1 path"
         elif has_phys_overshoot or has_nbr_overlap or good_cqi < 75.0 or ul_prb >= 50.0:
@@ -1179,6 +1196,9 @@ def diagnose_site_rca(row, eng_df: pd.DataFrame) -> pd.Series:
         elif dl_prb >= 70.0 or users >= 60:
             ret_rca = "High Load / Resource Pre-emption Drop"
             ret_action = "Evaluasi QoS pre-emption & kapasitas user aktif"
+        elif av < 98.0 and (down_d > 0 or flap_d > 0):
+            ret_rca = "Abrupt Cell Outage / Power Reset (Session Terputus)"
+            ret_action = "Investigasi kestabilan power supply / rectifier / VSAT modem"
         else:
             ret_rca = f"Abnormal Radio Release (eRAB Drop {100-ret:.2f}%)"
             ret_action = "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
@@ -1461,18 +1481,25 @@ with tab_prov:
 
     focus_site_sum = build_site_summary(focus_df)
 
+    # Exclude sites with Availability == 0 or empty/0 Accessibility & Retainability
     df_sitedown_contrib = focus_site_sum[focus_site_sum["Availability (%)"] == 0].sort_values(
         ["Down_Days", "Site ID"], ascending=[False, True]
     )
     df_avail_contrib = focus_site_sum[focus_site_sum["Availability (%)"] < sla_threshold].sort_values(
         "Availability (%)", ascending=True
     )
-    df_access_contrib = focus_site_sum[focus_site_sum["Accessibility (%)"] < sla_threshold].sort_values(
-        "Accessibility (%)", ascending=True
-    )
-    df_retain_contrib = focus_site_sum[focus_site_sum["Retainability (%)"] < sla_threshold].sort_values(
-        "Retainability (%)", ascending=True
-    )
+    df_access_contrib = focus_site_sum[
+        (focus_site_sum["Availability (%)"] > 0)
+        & (focus_site_sum["Accessibility (%)"].notna())
+        & (focus_site_sum["Accessibility (%)"] > 0)
+        & (focus_site_sum["Accessibility (%)"] < sla_threshold)
+    ].sort_values("Accessibility (%)", ascending=True)
+    df_retain_contrib = focus_site_sum[
+        (focus_site_sum["Availability (%)"] > 0)
+        & (focus_site_sum["Retainability (%)"].notna())
+        & (focus_site_sum["Retainability (%)"] > 0)
+        & (focus_site_sum["Retainability (%)"] < sla_threshold)
+    ].sort_values("Retainability (%)", ascending=True)
 
     sitedown_curr = len(df_sitedown_contrib)
     avail_breach_curr = len(df_avail_contrib)
@@ -1484,8 +1511,22 @@ with tab_prov:
 
         sitedown_prev = int((prev_site_sum["Availability (%)"] == 0).sum())
         avail_breach_prev = int((prev_site_sum["Availability (%)"] < sla_threshold).sum())
-        access_breach_prev = int((prev_site_sum["Accessibility (%)"] < sla_threshold).sum())
-        retain_breach_prev = int((prev_site_sum["Retainability (%)"] < sla_threshold).sum())
+        access_breach_prev = int(
+            (
+                (prev_site_sum["Availability (%)"] > 0)
+                & (prev_site_sum["Accessibility (%)"].notna())
+                & (prev_site_sum["Accessibility (%)"] > 0)
+                & (prev_site_sum["Accessibility (%)"] < sla_threshold)
+            ).sum()
+        )
+        retain_breach_prev = int(
+            (
+                (prev_site_sum["Availability (%)"] > 0)
+                & (prev_site_sum["Retainability (%)"].notna())
+                & (prev_site_sum["Retainability (%)"] > 0)
+                & (prev_site_sum["Retainability (%)"] < sla_threshold)
+            ).sum()
+        )
 
         down_delta_str, down_delta_col = format_period_delta(sitedown_curr, sitedown_prev, prev_compare_label)
         avail_delta_str, avail_delta_col = format_period_delta(avail_breach_curr, avail_breach_prev, prev_compare_label)
@@ -2017,23 +2058,30 @@ with tab_site:
 
     st.info(f"**Scope Grafik KPI:** {scope_title}")
 
-    # Scoreboard calculations: empty/down rows count as 0 in the total denominator (pembagi)
-    total_site_rows = max(len(site_df), 1)
-    acc_valid_rows = int(
-        (site_df["Accessibility (%)"].notna() | (site_df["RRC Setup SR Denum"].fillna(0) > 0)).sum()
-    )
-    ret_valid_rows = int(
-        (site_df["Retainability (%)"].notna() | (site_df["Retainability Denum"].fillna(0) > 0)).sum()
-    )
-    acc_denom_factor = acc_valid_rows / total_site_rows
-    ret_denom_factor = ret_valid_rows / total_site_rows
-
+    # Scoreboard calculations: Accessibility & Retainability exclude empty/0 rows (only rows where Availability > 0)
     s_avail = (site_df["Availability Num"].sum() / max(site_df["Availability Denum"].sum(), 1)) * 100
-    s_rrc = site_df["RRC Setup SR Num"].sum() / max(site_df["RRC Setup SR Denum"].sum(), 1)
-    s_erab = site_df["ERAB Setup SR Num"].sum() / max(site_df["ERAB Setup SR Denum"].sum(), 1)
-    s_s1 = site_df["S1 Signaling SR Num"].sum() / max(site_df["S1 Signaling SR Denum"].sum(), 1)
-    s_access = (s_rrc * s_erab * s_s1) * 100 * acc_denom_factor
-    s_retain = (site_df["Retainability Num"].sum() / max(site_df["Retainability Denum"].sum(), 1)) * 100 * ret_denom_factor
+
+    acc_active_df = site_df[get_valid_acc_mask(site_df)]
+    if not acc_active_df.empty and acc_active_df["RRC Setup SR Denum"].sum() > 0:
+        s_rrc = acc_active_df["RRC Setup SR Num"].sum() / max(acc_active_df["RRC Setup SR Denum"].sum(), 1)
+        s_erab = acc_active_df["ERAB Setup SR Num"].sum() / max(acc_active_df["ERAB Setup SR Denum"].sum(), 1)
+        s_s1 = acc_active_df["S1 Signaling SR Num"].sum() / max(acc_active_df["S1 Signaling SR Denum"].sum(), 1)
+        s_access = (s_rrc * s_erab * s_s1) * 100
+        acc_card_str = f"{s_access:.2f}%"
+    elif not acc_active_df.empty and acc_active_df["Accessibility (%)"].notna().any():
+        acc_card_str = f"{acc_active_df['Accessibility (%)'].mean():.2f}%"
+    else:
+        acc_card_str = "N/A"
+
+    ret_active_df = site_df[get_valid_ret_mask(site_df)]
+    if not ret_active_df.empty and ret_active_df["Retainability Denum"].sum() > 0:
+        s_retain = (ret_active_df["Retainability Num"].sum() / max(ret_active_df["Retainability Denum"].sum(), 1)) * 100
+        ret_card_str = f"{s_retain:.2f}%"
+    elif not ret_active_df.empty and ret_active_df["Retainability (%)"].notna().any():
+        ret_card_str = f"{ret_active_df['Retainability (%)'].mean():.2f}%"
+    else:
+        ret_card_str = "N/A"
+
     s_payload_gb = site_df["Traffic/Payload (MB)"].fillna(0.0).sum() / 1024
     s_dl_usr_thp = site_df["User Throughput DL (Mbps)"].fillna(0.0).mean()
     s_dl_cell_thp = site_df["Cell Throughput DL (Mbps)"].fillna(0.0).mean()
@@ -2051,8 +2099,8 @@ with tab_site:
 
     k1, k2, k3, k4, k5, k6, k7, k8, k9 = st.columns(9)
     k1.metric("Availability (%)", f"{s_avail:.2f}%")
-    k2.metric("Accessibility (%)", f"{s_access:.2f}%")
-    k3.metric("Retainability (%)", f"{s_retain:.2f}%")
+    k2.metric("Accessibility (%)", acc_card_str)
+    k3.metric("Retainability (%)", ret_card_str)
     k4.metric("Total Payload (GB)", f"{s_payload_gb:,.1f} GB")
     k5.metric("DL User Thp (Mbps)", f"{s_dl_usr_thp:.2f} Mbps")
     k6.metric("DL Cell Thp (Mbps)", f"{s_dl_cell_thp:.2f} Mbps")
@@ -2080,12 +2128,19 @@ with tab_site:
         if thp_col not in site_df.columns:
             site_df[thp_col] = nan_val
 
-    site_df["Has_Acc_Row"] = (
-        site_df["Accessibility (%)"].notna() | (site_df["RRC Setup SR Denum"].fillna(0) > 0)
-    )
-    site_df["Has_Ret_Row"] = (
-        site_df["Retainability (%)"].notna() | (site_df["Retainability Denum"].fillna(0) > 0)
-    )
+    valid_acc_chart = get_valid_acc_mask(site_df)
+    valid_ret_chart = get_valid_ret_mask(site_df)
+
+    site_df["RRC_Num_Chart"] = site_df["RRC Setup SR Num"].where(valid_acc_chart, nan_val)
+    site_df["RRC_Den_Chart"] = site_df["RRC Setup SR Denum"].where(valid_acc_chart, nan_val)
+    site_df["ERAB_Num_Chart"] = site_df["ERAB Setup SR Num"].where(valid_acc_chart, nan_val)
+    site_df["ERAB_Den_Chart"] = site_df["ERAB Setup SR Denum"].where(valid_acc_chart, nan_val)
+    site_df["S1_Num_Chart"] = site_df["S1 Signaling SR Num"].where(valid_acc_chart, nan_val)
+    site_df["S1_Den_Chart"] = site_df["S1 Signaling SR Denum"].where(valid_acc_chart, nan_val)
+
+    site_df["Ret_Num_Chart"] = site_df["Retainability Num"].where(valid_ret_chart, nan_val)
+    site_df["Ret_Den_Chart"] = site_df["Retainability Denum"].where(valid_ret_chart, nan_val)
+
     site_df["Max_User_Zero"] = site_df["Max Active User"].fillna(0)
     site_df["DL_PRB_Zero"] = site_df["DL PRB Utilization (%)"].fillna(0.0)
     site_df["UL_PRB_Zero"] = site_df["UL PRB Utilization (%)"].fillna(0.0)
@@ -2095,19 +2150,16 @@ with tab_site:
     ts_df = (
         site_df.groupby(["Time_Sort", "Time_Label"], as_index=False)
         .agg(
-            Total_Rows=("Date_Parsed", "count"),
-            Acc_Valid=("Has_Acc_Row", "sum"),
-            Ret_Valid=("Has_Ret_Row", "sum"),
             Avail_Num=("Availability Num", "sum"),
             Avail_Den=("Availability Denum", "sum"),
-            RRC_Num=("RRC Setup SR Num", "sum"),
-            RRC_Den=("RRC Setup SR Denum", "sum"),
-            ERAB_Num=("ERAB Setup SR Num", "sum"),
-            ERAB_Den=("ERAB Setup SR Denum", "sum"),
-            S1_Num=("S1 Signaling SR Num", "sum"),
-            S1_Den=("S1 Signaling SR Denum", "sum"),
-            Ret_Num=("Retainability Num", "sum"),
-            Ret_Den=("Retainability Denum", "sum"),
+            RRC_Num=("RRC_Num_Chart", "sum"),
+            RRC_Den=("RRC_Den_Chart", "sum"),
+            ERAB_Num=("ERAB_Num_Chart", "sum"),
+            ERAB_Den=("ERAB_Den_Chart", "sum"),
+            S1_Num=("S1_Num_Chart", "sum"),
+            S1_Den=("S1_Den_Chart", "sum"),
+            Ret_Num=("Ret_Num_Chart", "sum"),
+            Ret_Den=("Ret_Den_Chart", "sum"),
             Max_Active_User=("Max_User_Zero", "max"),
             Total_Payload_GB=("Traffic/Payload (MB)", lambda x: x.fillna(0.0).sum() / 1024),
             DL_PRB=("DL_PRB_Zero", "mean"),
@@ -2118,9 +2170,6 @@ with tab_site:
         .sort_values("Time_Sort")
     )
 
-    ts_acc_factor = ts_df["Acc_Valid"] / ts_df["Total_Rows"].replace(0, nan_val)
-    ts_ret_factor = ts_df["Ret_Valid"] / ts_df["Total_Rows"].replace(0, nan_val)
-
     ts_df["Availability (%)"] = pd.to_numeric(
         ts_df["Avail_Num"] / ts_df["Avail_Den"].replace(0, nan_val) * 100, errors="coerce"
     ).fillna(0.0).round(2)
@@ -2129,11 +2178,11 @@ with tab_site:
     erab_t = ts_df["ERAB_Num"] / ts_df["ERAB_Den"].replace(0, nan_val)
     s1_t = ts_df["S1_Num"] / ts_df["S1_Den"].replace(0, nan_val)
     ts_df["Accessibility (%)"] = pd.to_numeric(
-        rrc_t * erab_t * s1_t * 100 * ts_acc_factor, errors="coerce"
+        rrc_t * erab_t * s1_t * 100, errors="coerce"
     ).fillna(0.0).round(3)
 
     ts_df["Retainability (%)"] = pd.to_numeric(
-        (ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, nan_val) * 100) * ts_ret_factor, errors="coerce"
+        ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, nan_val) * 100, errors="coerce"
     ).fillna(0.0).round(3)
 
     ts_df["Max_Active_User"] = pd.to_numeric(ts_df["Max_Active_User"], errors="coerce").fillna(0)
@@ -2496,12 +2545,21 @@ with tab_analisa:
             unsafe_allow_html=True,
         )
 
-        # 1. KPI & RF Scorecards
+        has_acc_val = pd.notna(s_rec["Accessibility (%)"]) and s_rec["Accessibility (%)"] > 0
+        has_ret_val = pd.notna(s_rec["Retainability (%)"]) and s_rec["Retainability (%)"] > 0
+
+        acc_disp = f"{s_rec['Accessibility (%)']:.2f}%" if has_acc_val else "N/A"
+        acc_sub = f"RRC:{s_rec['RRC SR (%)']:.1f}% | ERAB:{s_rec['ERAB SR (%)']:.1f}%" if has_acc_val else "No active data"
+        ret_disp = f"{s_rec['Retainability (%)']:.2f}%" if has_ret_val else "N/A"
+        ret_sub = f"eRAB Drop: {s_rec['eRAB Drop Rate (%)']:.2f}%" if has_ret_val else "No active data"
+        s1_disp = f"{s_rec['S1 SR (%)']:.2f}%" if pd.notna(s_rec["S1 SR (%)"]) and s_rec["S1 SR (%)"] > 0 else "N/A"
+
+        # 1. KPI & RF Scorecards (100% inline with Tab 2 Scoreboard)
         m1, m2, m3, m4, m5, m6, m7, m8 = st.columns(8)
         m1.metric("Availability (%)", f"{s_rec['Availability (%)']:.2f}%", f"Down: {int(s_rec['Down_Days'])} hr | Flap: {int(s_rec['Flap_Days'])} hr", delta_color="off")
-        m2.metric("Accessibility (%)", f"{s_rec['Accessibility (%)']:.2f}%", f"RRC:{s_rec['RRC SR (%)']:.1f}% | ERAB:{s_rec['ERAB SR (%)']:.1f}%", delta_color="off")
-        m3.metric("Retainability (%)", f"{s_rec['Retainability (%)']:.2f}%", f"eRAB Drop: {s_rec['eRAB Drop Rate (%)']:.2f}%", delta_color="off")
-        m4.metric("S1 Signaling SR (%)", f"{s_rec['S1 SR (%)']:.2f}%", f"S1 Fail: {int(s_rec['S1 Fail']):,}", delta_color="off")
+        m2.metric("Accessibility (%)", acc_disp, acc_sub, delta_color="off")
+        m3.metric("Retainability (%)", ret_disp, ret_sub, delta_color="off")
+        m4.metric("S1 Signaling SR (%)", s1_disp, f"S1 Fail: {int(s_rec['S1 Fail']):,}", delta_color="off")
         m5.metric("Good CQI (%)", f"{s_rec['Good CQI (%)']:.1f}%", f"DL PRB: {s_rec['DL PRB (%)']:.1f}%", delta_color="off")
         m6.metric("Max Active User", f"{int(s_rec['Max Active User']):,}", f"Payload: {s_rec['Payload (GB)']:.1f} GB", delta_color="off")
         if ta_stats:
@@ -2596,24 +2654,38 @@ with tab_analisa:
             )
 
         if an_category in ("All Categories", "Accessibility"):
-            acc_cls = "badge-ok" if s_rec["Accessibility (%)"] >= sla_threshold else "badge-crit"
-            findings_html.append(
-                f"<li><span class='{acc_cls}'>ACCESSIBILITY: {s_rec['Accessibility (%)']:.2f}%</span> "
-                f"Breakdown: RRC SR=<b>{s_rec['RRC SR (%)']:.2f}%</b> ({int(s_rec['RRC Fail']):,} fail), "
-                f"E-RAB SR=<b>{s_rec['ERAB SR (%)']:.2f}%</b> ({int(s_rec['ERAB Fail']):,} fail), "
-                f"S1 SR=<b>{s_rec['S1 SR (%)']:.2f}%</b> ({int(s_rec['S1 Fail']):,} fail). "
-                f"Root Cause: <b>{html.escape(s_rec['Accessibility RCA'])}</b>. "
-                f"<i>Aksi: {html.escape(s_rec['Accessibility Action'])}</i></li>"
-            )
+            if has_acc_val:
+                acc_cls = "badge-ok" if s_rec["Accessibility (%)"] >= sla_threshold else "badge-crit"
+                findings_html.append(
+                    f"<li><span class='{acc_cls}'>ACCESSIBILITY: {s_rec['Accessibility (%)']:.2f}%</span> "
+                    f"Breakdown (Active Days): RRC SR=<b>{s_rec['RRC SR (%)']:.2f}%</b> ({int(s_rec['RRC Fail']):,} fail), "
+                    f"E-RAB SR=<b>{s_rec['ERAB SR (%)']:.2f}%</b> ({int(s_rec['ERAB Fail']):,} fail), "
+                    f"S1 SR=<b>{s_rec['S1 SR (%)']:.2f}%</b> ({int(s_rec['S1 Fail']):,} fail). "
+                    f"Root Cause: <b>{html.escape(s_rec['Accessibility RCA'])}</b>. "
+                    f"<i>Aksi: {html.escape(s_rec['Accessibility Action'])}</i></li>"
+                )
+            else:
+                findings_html.append(
+                    f"<li><span class='badge-warn'>ACCESSIBILITY: N/A (EXCLUDED)</span> "
+                    f"<b>{html.escape(s_rec['Accessibility RCA'])}</b>. "
+                    f"<i>Aksi: {html.escape(s_rec['Accessibility Action'])}</i></li>"
+                )
 
         if an_category in ("All Categories", "Retainability"):
-            ret_cls = "badge-ok" if s_rec["Retainability (%)"] >= sla_threshold else "badge-crit"
-            findings_html.append(
-                f"<li><span class='{ret_cls}'>RETAINABILITY: {s_rec['Retainability (%)']:.2f}%</span> "
-                f"eRAB Drop Rate=<b>{s_rec['eRAB Drop Rate (%)']:.2f}%</b> ({int(s_rec['ERAB Drop Count']):,} abnormal releases). "
-                f"Root Cause: <b>{html.escape(s_rec['Retainability RCA'])}</b>. "
-                f"<i>Aksi: {html.escape(s_rec['Retainability Action'])}</i></li>"
-            )
+            if has_ret_val:
+                ret_cls = "badge-ok" if s_rec["Retainability (%)"] >= sla_threshold else "badge-crit"
+                findings_html.append(
+                    f"<li><span class='{ret_cls}'>RETAINABILITY: {s_rec['Retainability (%)']:.2f}%</span> "
+                    f"eRAB Drop Rate (Active Days)=<b>{s_rec['eRAB Drop Rate (%)']:.2f}%</b> ({int(s_rec['ERAB Drop Count']):,} abnormal releases). "
+                    f"Root Cause: <b>{html.escape(s_rec['Retainability RCA'])}</b>. "
+                    f"<i>Aksi: {html.escape(s_rec['Retainability Action'])}</i></li>"
+                )
+            else:
+                findings_html.append(
+                    f"<li><span class='badge-warn'>RETAINABILITY: N/A (EXCLUDED)</span> "
+                    f"<b>{html.escape(s_rec['Retainability RCA'])}</b>. "
+                    f"<i>Aksi: {html.escape(s_rec['Retainability Action'])}</i></li>"
+                )
 
         st.markdown(
             f"<div class='rca-exec-box'><b>🔬 Diagnosa Teknis Site {html.escape(sel_sid)} ({html.escape(str(s_rec['Site Name']))}):</b><ul>{''.join(findings_html)}</ul></div>",
@@ -2718,9 +2790,13 @@ with tab_analisa:
                     plot_bgcolor="white",
                 )
                 st.plotly_chart(fig_s_tr, use_container_width=True)
+                cap_rrc = f"{s_rec['RRC SR (%)']:.2f}%" if pd.notna(s_rec["RRC SR (%)"]) else "N/A"
+                cap_erab = f"{s_rec['ERAB SR (%)']:.2f}%" if pd.notna(s_rec["ERAB SR (%)"]) else "N/A"
+                cap_s1 = f"{s_rec['S1 SR (%)']:.2f}%" if pd.notna(s_rec["S1 SR (%)"]) else "N/A"
+                cap_drop = f"{s_rec['eRAB Drop Rate (%)']:.2f}%" if pd.notna(s_rec["eRAB Drop Rate (%)"]) else "N/A"
                 st.caption(
-                    f"RRC SR: **{s_rec['RRC SR (%)']:.2f}%** | E-RAB SR: **{s_rec['ERAB SR (%)']:.2f}%** | "
-                    f"S1 SR: **{s_rec['S1 SR (%)']:.2f}%** | eRAB Drop Rate: **{s_rec['eRAB Drop Rate (%)']:.2f}%**"
+                    f"RRC SR: **{cap_rrc}** | E-RAB SR: **{cap_erab}** | "
+                    f"S1 SR: **{cap_s1}** | eRAB Drop Rate: **{cap_drop}**"
                 )
 
         # 4. ROW 3: G-NET TILT (GOYKOV SOLUTIONS) COVERAGE & VERTICAL TILT SIMULATOR
@@ -2982,20 +3058,17 @@ with tab_analisa:
     # MODE B: ALL SITES NETWORK-WIDE ROOT CAUSE OVERVIEW
     # =====================================================
     else:
-        total_an_rows = max(len(an_df), 1)
-        an_acc_valid = int(
-            (an_df["Accessibility (%)"].notna() | (an_df["RRC Setup SR Denum"].fillna(0) > 0)).sum()
-        )
-        an_ret_valid = int(
-            (an_df["Retainability (%)"].notna() | (an_df["Retainability Denum"].fillna(0) > 0)).sum()
-        )
-
         net_avail = (an_df["Availability Num"].sum() / max(an_df["Availability Denum"].sum(), 1)) * 100
-        net_rrc = (an_df["RRC Setup SR Num"].sum() / max(an_df["RRC Setup SR Denum"].sum(), 1)) * 100
-        net_erab = (an_df["ERAB Setup SR Num"].sum() / max(an_df["ERAB Setup SR Denum"].sum(), 1)) * 100
-        net_s1 = (an_df["S1 Signaling SR Num"].sum() / max(an_df["S1 Signaling SR Denum"].sum(), 1)) * 100
-        net_acc = (net_rrc / 100.0) * (net_erab / 100.0) * (net_s1 / 100.0) * 100.0 * (an_acc_valid / total_an_rows)
-        net_ret = (an_df["Retainability Num"].sum() / max(an_df["Retainability Denum"].sum(), 1)) * 100 * (an_ret_valid / total_an_rows)
+
+        # Exclude rows where Availability == 0 or empty for Accessibility & Retainability
+        an_acc_active = an_df[get_valid_acc_mask(an_df)]
+        net_rrc = (an_acc_active["RRC Setup SR Num"].sum() / max(an_acc_active["RRC Setup SR Denum"].sum(), 1)) * 100
+        net_erab = (an_acc_active["ERAB Setup SR Num"].sum() / max(an_acc_active["ERAB Setup SR Denum"].sum(), 1)) * 100
+        net_s1 = (an_acc_active["S1 Signaling SR Num"].sum() / max(an_acc_active["S1 Signaling SR Denum"].sum(), 1)) * 100
+        net_acc = (net_rrc / 100.0) * (net_erab / 100.0) * (net_s1 / 100.0) * 100.0
+
+        an_ret_active = an_df[get_valid_ret_mask(an_df)]
+        net_ret = (an_ret_active["Retainability Num"].sum() / max(an_ret_active["Retainability Denum"].sum(), 1)) * 100
         net_erab_drop = max(0.0, 100.0 - net_ret)
 
         tot_rrc_fail = int(rca_sites["RRC Fail"].sum())
@@ -3003,8 +3076,19 @@ with tab_analisa:
         tot_s1_fail = int(rca_sites["S1 Fail"].sum())
         tot_erab_drop_cnt = int(rca_sites["ERAB Drop Count"].sum())
 
-        acc_bad_df = rca_sites[rca_sites["Accessibility (%)"] < sla_threshold].sort_values("Accessibility (%)", ascending=True)
-        ret_bad_df = rca_sites[rca_sites["Retainability (%)"] < sla_threshold].sort_values("Retainability (%)", ascending=True)
+        # Exact same filter as Tab 1 Scoreboards (inline site counts)
+        acc_bad_df = rca_sites[
+            (rca_sites["Availability (%)"] > 0)
+            & (rca_sites["Accessibility (%)"].notna())
+            & (rca_sites["Accessibility (%)"] > 0)
+            & (rca_sites["Accessibility (%)"] < sla_threshold)
+        ].sort_values("Accessibility (%)", ascending=True)
+        ret_bad_df = rca_sites[
+            (rca_sites["Availability (%)"] > 0)
+            & (rca_sites["Retainability (%)"].notna())
+            & (rca_sites["Retainability (%)"] > 0)
+            & (rca_sites["Retainability (%)"] < sla_threshold)
+        ].sort_values("Retainability (%)", ascending=True)
         av_bad_df = rca_sites[rca_sites["Availability (%)"] < sla_threshold].sort_values("Availability (%)", ascending=True)
 
         rca_meta_html = (
@@ -3025,12 +3109,12 @@ with tab_analisa:
         top_acc_reason = (
             acc_bad_df["Accessibility RCA"].value_counts().index[0]
             if not acc_bad_df.empty
-            else "Seluruh site memenuhi target SLA Accessibility"
+            else "Seluruh site aktif memenuhi target SLA Accessibility"
         )
         top_ret_reason = (
             ret_bad_df["Retainability RCA"].value_counts().index[0]
             if not ret_bad_df.empty
-            else "Seluruh site memenuhi target SLA Retainability"
+            else "Seluruh site aktif memenuhi target SLA Retainability"
         )
         top_av_reason = (
             av_bad_df["Availability RCA"].value_counts().index[0]
@@ -3041,7 +3125,7 @@ with tab_analisa:
         st.markdown(
             f"""
             <div class="rca-exec-box">
-                <b>🤖 Executive Automated Diagnosis — {html.escape(an_period_lbl)}</b> (Pilih <b>Filter Site Level</b> di atas untuk bedah Overshoot, Overlapping, TA & G-Net Tilt per site):
+                <b>🤖 Executive Automated Diagnosis — {html.escape(an_period_lbl)}</b> (Exclude baris/hari Availability 0/kosong untuk Accessibility & Retainability; pilih <b>Filter Site Level</b> di atas untuk bedah Overshoot, Overlapping, TA & G-Net Tilt per site):
                 <ul>
                     <li><b>Availability ({net_avail:.2f}% | {len(av_bad_df)} site &lt; {sla_threshold:.0f}%):</b>
                         Terdiri dari <b>{int((rca_sites['Availability (%)'] == 0).sum())} site full down</b> dan
@@ -3194,7 +3278,7 @@ with tab_analisa:
                 with st.container(border=True):
                     st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🧭 Distribusi Root Cause Accessibility (< SLA)</div>", unsafe_allow_html=True)
                     if acc_bad_df.empty:
-                        st.success(f"Tidak ada site dengan Accessibility < {sla_threshold:.0f}% pada periode ini.")
+                        st.success(f"Tidak ada site aktif dengan Accessibility < {sla_threshold:.0f}% pada periode ini.")
                     else:
                         acc_rca_cnt = acc_bad_df["Accessibility RCA"].value_counts().reset_index()
                         acc_rca_cnt.columns = ["Root Cause", "Jumlah Site"]
@@ -3219,7 +3303,11 @@ with tab_analisa:
             with a_c3:
                 with st.container(border=True):
                     st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🔬 Korelasi Accessibility vs RF Quality (Good CQI) & Load</div>", unsafe_allow_html=True)
-                    scat_acc = rca_sites.dropna(subset=["Accessibility (%)", "Good CQI (%)"]).copy()
+                    scat_acc = rca_sites[
+                        (rca_sites["Availability (%)"] > 0)
+                        & (rca_sites["Accessibility (%)"].notna())
+                        & (rca_sites["Accessibility (%)"] > 0)
+                    ].dropna(subset=["Good CQI (%)"]).copy()
                     if not scat_acc.empty:
                         fig_scat_acc = px.scatter(
                             scat_acc,
@@ -3259,7 +3347,7 @@ with tab_analisa:
                 with st.container(border=True):
                     st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🧭 Distribusi Root Cause Session Drop (< SLA)</div>", unsafe_allow_html=True)
                     if ret_bad_df.empty:
-                        st.success(f"Tidak ada site dengan Retainability < {sla_threshold:.0f}% pada periode ini.")
+                        st.success(f"Tidak ada site aktif dengan Retainability < {sla_threshold:.0f}% pada periode ini.")
                     else:
                         ret_rca_cnt = ret_bad_df["Retainability RCA"].value_counts().reset_index()
                         ret_rca_cnt.columns = ["Root Cause", "Jumlah Site"]
@@ -3284,7 +3372,11 @@ with tab_analisa:
             with r_c2:
                 with st.container(border=True):
                     st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🔬 Korelasi eRAB Drop Rate (%) vs Radio Quality & Availability</div>", unsafe_allow_html=True)
-                    scat_ret = rca_sites.dropna(subset=["eRAB Drop Rate (%)", "Good CQI (%)"]).copy()
+                    scat_ret = rca_sites[
+                        (rca_sites["Availability (%)"] > 0)
+                        & (rca_sites["Retainability (%)"].notna())
+                        & (rca_sites["Retainability (%)"] > 0)
+                    ].dropna(subset=["eRAB Drop Rate (%)", "Good CQI (%)"]).copy()
                     if not scat_ret.empty:
                         fig_scat_ret = px.scatter(
                             scat_ret,

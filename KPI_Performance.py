@@ -631,7 +631,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. MEMORY-OPTIMIZED DATA LOADERS (KPI + LAZY TA + ENGPAR)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v25_opt"
+CACHE_VERSION = "v26_opt"
 
 NEEDED_KPI_COLS = [
     "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -701,7 +701,11 @@ def load_all_kpi_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
         (c for c in ["Average CQI", "Avg CQI", "CQI"] if c in full_df.columns and full_df[c].notna().any()),
         None,
     )
-    full_df["Raw_Avg_CQI"] = full_df[avg_cqi_col].astype("float32") if avg_cqi_col else pd.Series(float("nan"), index=full_df.index, dtype="float32")
+    full_df["Raw_Avg_CQI"] = (
+        full_df[avg_cqi_col].astype("float32")
+        if avg_cqi_col
+        else pd.Series(float("nan"), index=full_df.index, dtype="float32")
+    )
     for extra_cqi in ["Average CQI", "Avg CQI", "CQI"]:
         if extra_cqi in full_df.columns:
             full_df.drop(columns=[extra_cqi], inplace=True)
@@ -1084,6 +1088,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
         df_calc.groupby(
             ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"],
             as_index=False,
+            observed=True,
         )
         .agg(
             Total_Days=("Date_Parsed", "nunique"),
@@ -1113,11 +1118,15 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
         )
     )
 
+    for c_str in ["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"]:
+        if c_str in summary.columns:
+            summary[c_str] = summary[c_str].astype(str)
+
     summary["Availability (%)"] = pd.to_numeric(
         summary["Avail_Num"] / summary["Avail_Denum"].replace(0, nan_val) * 100, errors="coerce"
     ).fillna(0.0).round(2)
 
-    # Accessibility & Retainability are calculated strictly from valid on-air samples (NaN if no active rows)
+    # Accessibility & Retainability calculated strictly from valid on-air samples (NaN if no active rows)
     summary["RRC SR (%)"] = pd.to_numeric(
         summary["RRC_Num"] / summary["RRC_Den"].replace(0, nan_val) * 100, errors="coerce"
     ).round(2)
@@ -1370,6 +1379,8 @@ site_meta_df = (
     .drop_duplicates(subset=["Site ID"])
     .copy()
 )
+for col_m in site_meta_df.columns:
+    site_meta_df[col_m] = site_meta_df[col_m].astype(str)
 
 # ---------------------------------------------------------
 # 7. MAIN NAVIGATION TABS
@@ -1388,7 +1399,7 @@ with tab_prov:
         .drop_duplicates()
         .sort_values("Month_Period", ascending=False)
     )
-    month_list_desc = avail_months_sorted["Month_Label"].tolist()
+    month_list_desc = avail_months_sorted["Month_Label"].astype(str).tolist()
 
     avail_weeks_sorted = (
         filtered_df[["Week_Period", "Week_Label", "Week_Short"]]
@@ -1396,7 +1407,7 @@ with tab_prov:
         .drop_duplicates()
         .sort_values("Week_Period", ascending=False)
     )
-    week_list_desc = avail_weeks_sorted["Week_Label"].tolist()
+    week_list_desc = avail_weeks_sorted["Week_Label"].astype(str).tolist()
 
     min_d_prov = filtered_df["Date_Parsed"].min().date()
     max_d_prov = filtered_df["Date_Parsed"].max().date()
@@ -1419,14 +1430,14 @@ with tab_prov:
                     index=0,
                     key="prov_focus_month",
                 )
-            focus_df = filtered_df[filtered_df["Month_Label"] == focus_month].copy()
+            focus_df = filtered_df[filtered_df["Month_Label"].astype(str) == focus_month].copy()
             focus_badge_label = focus_month
             file_tag = focus_month.replace(" ", "_")
 
             curr_idx = month_list_desc.index(focus_month)
             prev_month_label = month_list_desc[curr_idx + 1] if curr_idx + 1 < len(month_list_desc) else None
             if prev_month_label:
-                prev_df = filtered_df[filtered_df["Month_Label"] == prev_month_label].copy()
+                prev_df = filtered_df[filtered_df["Month_Label"].astype(str) == prev_month_label].copy()
                 prev_compare_label = prev_month_label
             else:
                 prev_df = pd.DataFrame()
@@ -1443,9 +1454,9 @@ with tab_prov:
                 st.info("Pilih minimal 1 minggu pada dropdown **Pilih Week (Min–Sab, Multi-Select)** di atas.")
                 st.stop()
 
-            focus_df = filtered_df[filtered_df["Week_Label"].isin(selected_weeks)].copy()
+            focus_df = filtered_df[filtered_df["Week_Label"].astype(str).isin(selected_weeks)].copy()
             selected_week_periods = sorted(
-                avail_weeks_sorted[avail_weeks_sorted["Week_Label"].isin(selected_weeks)]["Week_Period"].tolist()
+                avail_weeks_sorted[avail_weeks_sorted["Week_Label"].astype(str).isin(selected_weeks)]["Week_Period"].tolist()
             )
             short_names = [
                 str((wp.start_time + pd.Timedelta(days=1)).strftime("W%V")) for wp in selected_week_periods
@@ -1655,7 +1666,7 @@ with tab_prov:
             if period_mode == "Monthly":
                 st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — Monthly</div>", unsafe_allow_html=True)
                 p_bar = (
-                    bar_source_df.groupby(["Month_Period", "Month_Label"], as_index=False)
+                    bar_source_df.groupby(["Month_Period", "Month_Label"], as_index=False, observed=True)
                     .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
                     .sort_values("Month_Period")
                 )
@@ -1663,11 +1674,11 @@ with tab_prov:
             else:
                 st.markdown("<div style='font-size:0.82rem;font-weight:700;margin-bottom:2px;'>📊 Availability — Weekly (Min–Sab)</div>", unsafe_allow_html=True)
                 p_bar = (
-                    bar_source_df.groupby(["Week_Period", "Week_Short"], as_index=False)
+                    bar_source_df.groupby(["Week_Period", "Week_Short"], as_index=False, observed=True)
                     .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
                     .sort_values("Week_Period")
                 )
-                p_bar["X_Lbl"] = p_bar["Week_Short"]
+                p_bar["X_Lbl"] = p_bar["Week_Short"].astype(str)
 
             p_bar["Avail (%)"] = pd.to_numeric(
                 p_bar["Num"] / p_bar["Den"].replace(0, nan_val) * 100, errors="coerce"
@@ -1728,13 +1739,14 @@ with tab_prov:
 
             if map_granularity == "Provinsi":
                 map_df = (
-                    focus_df.groupby("Provinsi", as_index=False)
+                    focus_df.groupby("Provinsi", as_index=False, observed=True)
                     .agg(
                         Total_Site=("Site ID", "nunique"),
                         Num=("Availability Num", "sum"),
                         Den=("Availability Denum", "sum"),
                     )
                 )
+                map_df["Provinsi"] = map_df["Provinsi"].astype(str)
                 map_df["Availability (%)"] = pd.to_numeric(
                     map_df["Num"] / map_df["Den"].replace(0, nan_val) * 100, errors="coerce"
                 ).round(3)
@@ -1753,13 +1765,15 @@ with tab_prov:
                 show_text_labels = True
             else:
                 map_df = (
-                    focus_df.groupby(["Provinsi", "Kab/Kota"], as_index=False)
+                    focus_df.groupby(["Provinsi", "Kab/Kota"], as_index=False, observed=True)
                     .agg(
                         Total_Site=("Site ID", "nunique"),
                         Num=("Availability Num", "sum"),
                         Den=("Availability Denum", "sum"),
                     )
                 )
+                map_df["Provinsi"] = map_df["Provinsi"].astype(str)
+                map_df["Kab/Kota"] = map_df["Kab/Kota"].astype(str)
                 map_df["Availability (%)"] = pd.to_numeric(
                     map_df["Num"] / map_df["Den"].replace(0, nan_val) * 100, errors="coerce"
                 ).round(3)
@@ -1837,9 +1851,10 @@ with tab_prov:
                 unsafe_allow_html=True,
             )
             prov_rank = (
-                focus_df.groupby("Provinsi", as_index=False)
+                focus_df.groupby("Provinsi", as_index=False, observed=True)
                 .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
             )
+            prov_rank["Provinsi"] = prov_rank["Provinsi"].astype(str)
             prov_rank["Avail (%)"] = pd.to_numeric(
                 prov_rank["Num"] / prov_rank["Den"].replace(0, nan_val) * 100, errors="coerce"
             ).round(3)
@@ -1895,16 +1910,17 @@ with tab_prov:
             st.markdown(render_worst_avail_html(worst_avail_tab1, height_px=448), unsafe_allow_html=True)
 
     prov_daily = (
-        daily_scope_df.groupby(["Date_Parsed", "Provinsi"], as_index=False)
+        daily_scope_df.groupby(["Date_Parsed", "Provinsi"], as_index=False, observed=True)
         .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
         .sort_values("Date_Parsed")
     )
+    prov_daily["Provinsi"] = prov_daily["Provinsi"].astype(str)
     prov_daily["Avail (%)"] = pd.to_numeric(
         prov_daily["Num"] / prov_daily["Den"].replace(0, nan_val) * 100, errors="coerce"
     ).round(3)
 
     alita_daily = (
-        daily_scope_df.groupby("Date_Parsed", as_index=False)
+        daily_scope_df.groupby("Date_Parsed", as_index=False, observed=True)
         .agg(Num=("Availability Num", "sum"), Den=("Availability Denum", "sum"))
         .sort_values("Date_Parsed")
     )
@@ -2068,7 +2084,7 @@ with tab_site:
             )
         else:
             chosen_site_id = selected_site_label.split(" | ")[0].strip()
-            site_df = date_filtered_df[date_filtered_df["Site ID"] == chosen_site_id].copy()
+            site_df = date_filtered_df[date_filtered_df["Site ID"].astype(str) == chosen_site_id].copy()
             chart_suffix = chosen_site_id
             meta_row = site_meta_df[site_meta_df["Site ID"] == chosen_site_id].iloc[0]
             scope_title = (
@@ -2188,7 +2204,7 @@ with tab_site:
     site_df["User_DL_Zero"] = site_df["User Throughput DL (Mbps)"].fillna(0.0)
 
     ts_df = (
-        site_df.groupby(["Time_Sort", "Time_Label"], as_index=False)
+        site_df.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True)
         .agg(
             Avail_Num=("Availability Num", "sum"),
             Avail_Den=("Availability Denum", "sum"),
@@ -2448,7 +2464,7 @@ with tab_analisa:
         .drop_duplicates()
         .sort_values("Month_Period", ascending=False)
     )
-    an_month_list = an_months_sorted["Month_Label"].tolist()
+    an_month_list = an_months_sorted["Month_Label"].astype(str).tolist()
 
     an_weeks_sorted = (
         filtered_df[["Week_Period", "Week_Label"]]
@@ -2456,7 +2472,7 @@ with tab_analisa:
         .drop_duplicates()
         .sort_values("Week_Period", ascending=False)
     )
-    an_week_list = an_weeks_sorted["Week_Label"].tolist()
+    an_week_list = an_weeks_sorted["Week_Label"].astype(str).tolist()
 
     min_d_an = filtered_df["Date_Parsed"].min().date()
     max_d_an = filtered_df["Date_Parsed"].max().date()
@@ -2474,7 +2490,7 @@ with tab_analisa:
         if an_mode == "Monthly":
             with ac2:
                 an_sel_month = st.selectbox("📅 Bulan Analisa:", an_month_list, index=0, key="an_month_sel")
-            an_df = filtered_df[filtered_df["Month_Label"] == an_sel_month].copy()
+            an_df = filtered_df[filtered_df["Month_Label"].astype(str) == an_sel_month].copy()
             an_period_lbl = an_sel_month
         elif an_mode == "Weekly":
             with ac2:
@@ -2487,7 +2503,7 @@ with tab_analisa:
             if not an_sel_weeks:
                 st.info("Pilih minimal 1 minggu untuk dianalisa.")
                 st.stop()
-            an_df = filtered_df[filtered_df["Week_Label"].isin(an_sel_weeks)].copy()
+            an_df = filtered_df[filtered_df["Week_Label"].astype(str).isin(an_sel_weeks)].copy()
             an_period_lbl = ", ".join(an_sel_weeks) if len(an_sel_weeks) <= 2 else f"{len(an_sel_weeks)} Weeks"
         else:
             with ac2:
@@ -2540,9 +2556,7 @@ with tab_analisa:
         with ac5:
             render_capture_button("KPI_RCA_Analysis", an_tag, "rca-capture-start", "rca-capture-end")
 
-    
-        
-        rca_sites = build_site_summary(an_df)
+    rca_sites = build_site_summary(an_df)
     rca_diag_cols = rca_sites.apply(lambda r: diagnose_site_rca(r, engpar_df), axis=1)
     rca_sites = pd.concat([rca_sites, rca_diag_cols], axis=1)
 
@@ -2559,7 +2573,7 @@ with tab_analisa:
             st.stop()
 
         s_rec = site_row_df.iloc[0]
-        s_daily_df = an_df[an_df["Site ID"] == sel_sid].sort_values("Date_Parsed").copy()
+        s_daily_df = an_df[an_df["Site ID"].astype(str) == sel_sid].sort_values("Date_Parsed").copy()
         s_daily_df["Availability (%)"] = s_daily_df["Availability (%)"].fillna(0.0)
         s_daily_df["Accessibility (%)"] = s_daily_df["Accessibility (%)"].fillna(0.0)
         s_daily_df["Retainability (%)"] = s_daily_df["Retainability (%)"].fillna(0.0)
@@ -3192,13 +3206,14 @@ with tab_analisa:
                 with st.container(border=True):
                     st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🛰️ Availability per Jenis Transmisi / Satelit</div>", unsafe_allow_html=True)
                     tx_df = (
-                        an_df.groupby("Satellite/MW Brand", as_index=False)
+                        an_df.groupby("Satellite/MW Brand", as_index=False, observed=True)
                         .agg(
                             Total_Site=("Site ID", "nunique"),
                             Num=("Availability Num", "sum"),
                             Den=("Availability Denum", "sum"),
                         )
                     )
+                    tx_df["Satellite/MW Brand"] = tx_df["Satellite/MW Brand"].astype(str)
                     tx_df["Availability (%)"] = pd.to_numeric(
                         tx_df["Num"] / tx_df["Den"].replace(0, nan_val) * 100, errors="coerce"
                     ).round(2)

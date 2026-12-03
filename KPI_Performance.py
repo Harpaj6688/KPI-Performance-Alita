@@ -11,7 +11,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & FULL-FIT VIEWPORT (NO SIDEBAR, NO H-SCROLL)
+# 1. PAGE CONFIG & FULL-FIT AUTO-SCALE (NO SIDEBAR, NO CLIP)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="MSS PT. Alita Praya Mitra | SLA & KPI Monitor",
@@ -24,24 +24,43 @@ components.html(
     """
     <script>
     (function() {
-        try {
-            const win = window.parent;
-            const doc = win.document;
-            const screenW = Math.min(win.screen.width || win.innerWidth, win.innerWidth || win.screen.width);
-            if (screenW < 1024) {
+        function applyMobileFitScale() {
+            try {
+                const win = window.parent;
+                const doc = win.document;
+                const vw = doc.documentElement.clientWidth || win.innerWidth;
                 const targetW = 1280;
-                const fitScale = Math.max(0.25, Math.min(1.0, screenW / targetW));
-                let meta = doc.querySelector('meta[name="viewport"]');
-                if (!meta) {
-                    meta = doc.createElement('meta');
-                    meta.name = 'viewport';
-                    doc.head.appendChild(meta);
+                const containers = doc.querySelectorAll('[data-testid="stMainBlockContainer"], .block-container');
+
+                if (vw > 0 && vw < targetW) {
+                    const scale = Math.max(0.28, (vw - 4) / targetW);
+                    containers.forEach(el => {
+                        el.style.width = targetW + 'px';
+                        el.style.minWidth = targetW + 'px';
+                        el.style.maxWidth = targetW + 'px';
+                        el.style.zoom = scale.toFixed(4);
+                        el.style.margin = '0 auto';
+                    });
+                } else {
+                    containers.forEach(el => {
+                        el.style.width = '';
+                        el.style.minWidth = '';
+                        el.style.maxWidth = '100%';
+                        el.style.zoom = '1';
+                    });
                 }
-                meta.setAttribute(
-                    'content',
-                    'width=' + targetW + ', initial-scale=' + fitScale.toFixed(3) + ', minimum-scale=' + fitScale.toFixed(3) + ', maximum-scale=3.0, user-scalable=yes'
-                );
-            }
+            } catch (e) {}
+        }
+
+        applyMobileFitScale();
+        setTimeout(applyMobileFitScale, 250);
+        setTimeout(applyMobileFitScale, 900);
+        window.parent.addEventListener('resize', applyMobileFitScale);
+        window.parent.addEventListener('orientationchange', () => setTimeout(applyMobileFitScale, 200));
+
+        try {
+            const obs = new MutationObserver(applyMobileFitScale);
+            obs.observe(window.parent.document.body, { childList: true, subtree: true });
         } catch (e) {}
     })();
     </script>
@@ -58,9 +77,14 @@ st.markdown(
         width: 0 !important;
     }
 
-    .block-container {
-        padding: 2.4rem 1.1rem 0.85rem 1.1rem !important;
-        max-width: 100% !important;
+    html, body, [data-testid="stAppViewContainer"], section[data-testid="stMain"] {
+        overflow-x: hidden !important;
+        max-width: 100vw !important;
+    }
+
+    .block-container, [data-testid="stMainBlockContainer"] {
+        padding: 2.2rem 1.1rem 0.85rem 1.1rem !important;
+        max-width: 100%;
     }
     div[data-testid="stTabs"] button[role="tab"] { padding: 6px 0; font-weight: 600; font-size: 0.86rem; }
     div[data-testid="stMetric"], div[data-testid="metric-container"] {
@@ -115,19 +139,8 @@ st.markdown(
     .sla-tbl tbody td { padding: 3.5px 6px; border-bottom: 1px solid #F1F5F9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sla-tbl tbody tr:hover { background-color: #F8FAFC; }
 
-    /* Pastikan grid desktop tetap sejajar rapi di layar HP yang sudah di-scale fit */
+    /* Jaga kolom tetap horizontal sejajar (tidak bertumpuk ke bawah) saat di-scale */
     @media screen and (max-width: 1280px) {
-        html, body, [data-testid="stAppViewContainer"] {
-            overflow-x: hidden !important;
-            width: 100% !important;
-        }
-        .block-container {
-            width: 1280px !important;
-            min-width: 1280px !important;
-            max-width: 1280px !important;
-            margin: 0 auto !important;
-            padding: 1.2rem 1rem 0.75rem 1rem !important;
-        }
         div[data-testid="stHorizontalBlock"] {
             flex-wrap: nowrap !important;
         }

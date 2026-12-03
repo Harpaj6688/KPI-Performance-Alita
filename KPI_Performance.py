@@ -52,9 +52,10 @@ st.markdown(
     .block-container { padding: 2.2rem 1.1rem 0.75rem 1.1rem; max-width: 100%; }
     div[data-testid="stTabs"] button[role="tab"] { padding: 6px 0; font-weight: 600; font-size: 0.86rem; }
     div[data-testid="stMetric"], div[data-testid="metric-container"] {
-        background-color: #F8FAFC; border: 1px solid #CBD5E1; padding: 7px 9px;
+        background-color: #F8FAFC; border: 1px solid #CBD5E1; padding: 8px 10px;
         border-radius: 8px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-        min-height: 76px; display: flex; flex-direction: column; justify-content: center;
+        height: 96px !important; min-height: 96px !important;
+        display: flex; flex-direction: column; justify-content: flex-start;
     }
     div[data-testid="stMetricValue"] { font-size: 1.08rem; line-height: 1.15; }
     div[data-testid="stMetricLabel"] { font-size: 0.65rem; font-weight: 700; color: #475569; }
@@ -363,7 +364,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. FAST C-ENGINE MEMORY-OPTIMIZED DATA LOADERS
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v28_lite"
+CACHE_VERSION = "v29_lite"
 
 NEEDED_KPI_COLS = {
     "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -720,7 +721,6 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
 
     for _, r in df.iterrows():
         sid = r["Site_ID_Key"]
-        # Gunakan Actual_Visit_Date sebagai acuan D0 (fallback ke Week_End jika belum/tidak tercatat)
         ref_dt = r["Actual_Visit_Dt"] if pd.notna(r["Actual_Visit_Dt"]) else r["Week_End_Dt"]
 
         if pd.isna(ref_dt) or sid not in site_groups:
@@ -763,10 +763,6 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
         above_cnt = sum(1 for v in vals if v > 95.0)
         below_cnt = sum(1 for v in vals if v <= 95.0)
 
-        # Aturan evaluasi 3D monitoring dari user:
-        # - Resolved   = 3D monitoring availability stabil > 95%
-        # - NY Resolved = 3D monitoring availability < 95% (semua hari <= 95%)
-        # - Monitoring = 3D monitoring availability partial (sebagian > 95% dan sebagian < 95%) -> butuh monitoring tambahan 3 Days
         if below_cnt == 0 and above_cnt > 0:
             auto_status_list.append("Resolved")
             auto_action_list.append("Closed — Stabil > 95% selama 3D")
@@ -2307,7 +2303,7 @@ with tab_visit:
             unsafe_allow_html=True,
         )
 
-        # 8-CARD EXECUTIVE SCOREBOARD (UKURAN KOTAK SERAGAM + RESOLVED/NY RESOLVED/MONITORING OTOMATIS DARI RAW KPI)
+        # 8-CARD EXECUTIVE SCOREBOARD (TINGGI SERAGAM 96PX + RESOLVED/NY RESOLVED/MONITORING OTOMATIS DARI RAW KPI)
         sc1, sc2, sc3, sc4, sc5, sc6, sc7, sc8 = st.columns(8)
         with sc1:
             st.metric("📋 Total Need Visit", f"{tot_need:,}", f"Plan: {tot_plan:,} logs", delta_color="off")
@@ -2569,7 +2565,22 @@ with tab_visit:
                             "Post_Mon_Avg": "Avg 3D (%)", "Auto_3D_Status": "Status 3D", "Auto_3D_Action": "Action",
                         })
                     )
-                    st.dataframe(top_imp_tbl, use_container_width=True, hide_index=True, height=205)
+                    st.dataframe(
+                        top_imp_tbl,
+                        use_container_width=True,
+                        hide_index=True,
+                        height=215,
+                        column_config={
+                            "Week": st.column_config.TextColumn("Week", width="small"),
+                            "Site ID": st.column_config.TextColumn("Site ID", width="small"),
+                            "Site Name": st.column_config.TextColumn("Site Name", width="medium"),
+                            "Pre (%)": st.column_config.NumberColumn("Pre (%)", format="%.1f%%", width="small"),
+                            "Daily 3D (D1|D2|D3)": st.column_config.TextColumn("Daily 3D", width="medium"),
+                            "Avg 3D (%)": st.column_config.NumberColumn("Avg 3D", format="%.1f%%", width="small"),
+                            "Status 3D": st.column_config.TextColumn("Status 3D", width="small"),
+                            "Action": st.column_config.TextColumn("Action", width="large"),
+                        },
+                    )
 
         st.markdown('<div id="visit-capture-end"></div>', unsafe_allow_html=True)
 

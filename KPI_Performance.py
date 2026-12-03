@@ -12,7 +12,7 @@ import streamlit.components.v1 as components
 # 1. PAGE CONFIG & SINGLE-VIEW COMPACT STYLING
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="BAKTI Komdigi × PT Alita Praya Mitra | SLA & KPI Monitor",
+    page_title="MSS PT. Alita Praya Mitra | SLA & KPI Monitor",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -38,13 +38,13 @@ st.markdown(
     div[data-testid="metric-container"] {
         background-color: #F8FAFC;
         border: 1px solid #CBD5E1;
-        padding: 8px 11px;
+        padding: 7px 9px;
         border-radius: 8px;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
-    div[data-testid="stMetricValue"] { font-size: 1.26rem; line-height: 1.15; }
-    div[data-testid="stMetricLabel"] { font-size: 0.73rem; font-weight: 700; color: #475569; }
-    div[data-testid="stMetricDelta"] { font-size: 0.69rem; }
+    div[data-testid="stMetricValue"] { font-size: 1.12rem; line-height: 1.15; }
+    div[data-testid="stMetricLabel"] { font-size: 0.67rem; font-weight: 700; color: #475569; }
+    div[data-testid="stMetricDelta"] { font-size: 0.68rem; }
     div[data-testid="stVerticalBlock"] > div { gap: 0.38rem; }
 
     /* Capture-Ready Official Collaboration Header Banner */
@@ -84,8 +84,8 @@ st.markdown(
         margin: 0;
     }
     .collab-subtitle {
-        font-size: 0.82rem;
-        font-weight: 600;
+        font-size: 0.84rem;
+        font-weight: 700;
         color: #1B3281;
         margin-top: 3px;
     }
@@ -196,7 +196,7 @@ def render_collab_banner(title_text: str, meta_html: str) -> str:
         <div class="collab-logo-box">{alita_logo_html}</div>
         <div class="collab-center">
             <div class="collab-title">{html.escape(title_text)}</div>
-            <div class="collab-subtitle">Kemitraan Operasional PT Alita Praya Mitra &amp; BAKTI Komdigi RI</div>
+            <div class="collab-subtitle">Kemitraan Operasional MSS PT. Alita Praya Mitra</div>
             <div class="collab-meta">{meta_html}</div>
         </div>
         <div class="collab-logo-box right">{bakti_logo_html}</div>
@@ -478,7 +478,7 @@ def build_sun_sat_week_cols(dt_series: pd.Series):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v18"
+CACHE_VERSION = "v19"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -632,6 +632,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
             Retain_Mean=("Retainability (%)", "mean"),
             Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
             DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
+            DL_Cell_Thp_Mbps=("Cell Throughput DL (Mbps)", "mean"),
             DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
             Avg_CQI=("Raw_Avg_CQI", "mean"),
             Good_CQI=("Good CQI (%)", "mean"),
@@ -657,6 +658,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
 
     summary["Payload (GB)"] = pd.to_numeric(summary["Payload_GB"], errors="coerce").round(2)
     summary["DL Thp (Mbps)"] = pd.to_numeric(summary["DL_Thp_Mbps"], errors="coerce").round(2)
+    summary["DL Cell Thp (Mbps)"] = pd.to_numeric(summary["DL_Cell_Thp_Mbps"], errors="coerce").round(2)
     summary["DL PRB (%)"] = pd.to_numeric(summary["DL_PRB_Util"], errors="coerce").round(2)
     summary["Avg CQI"] = pd.to_numeric(summary["Avg_CQI"], errors="coerce").round(2)
     summary["Good CQI (%)"] = pd.to_numeric(summary["Good_CQI"], errors="coerce").round(2)
@@ -908,7 +910,7 @@ with tab_prov:
     # CAPTURE START ANCHOR (TAB 1)
     st.markdown('<div id="report-capture-start"></div>', unsafe_allow_html=True)
 
-    # OFFICIAL COLLABORATION HEADER BANNER (ALITA × BAKTI KOMDIGI)
+    # OFFICIAL COLLABORATION HEADER BANNER
     active_sites_focus = focus_df["Site ID"].nunique()
     prov_meta_html = (
         f"Periode Laporan: <b>{html.escape(focus_badge_label)}</b> &nbsp;|&nbsp; "
@@ -1339,7 +1341,7 @@ with tab_prov:
 
 
 # =========================================================
-# TAB 2: SITE-LEVEL KPI MONITOR (HEADER BANNER + 9-GRID KPI + TOP/WORST 10)
+# TAB 2: SITE-LEVEL KPI MONITOR (HEADER BANNER + 9 SCOREBOARDS + 9-GRID KPI + TOP/WORST 10)
 # =========================================================
 with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
@@ -1425,7 +1427,7 @@ with tab_site:
         st.warning("Tidak ada data untuk site tersebut pada rentang tanggal yang dipilih.")
         st.stop()
 
-    # CAPTURE START ANCHOR (TAB 2: OFFICIAL BANNER -> SCOPE -> 8 SCOREBOARDS -> 9 KPI CHARTS)
+    # CAPTURE START ANCHOR (TAB 2: OFFICIAL BANNER -> SCOPE -> 9 SCOREBOARDS -> 9 KPI CHARTS)
     st.markdown('<div id="site-capture-start"></div>', unsafe_allow_html=True)
 
     st.markdown(
@@ -1435,7 +1437,7 @@ with tab_site:
 
     st.info(f"**Scope Grafik KPI:** {scope_title}")
 
-    # --- TOP 8 COMPACT KPI SCOREBOARDS (FOLLOWING SITE & DATE FILTER, WITH CARD BORDERS) ---
+    # --- TOP 9 COMPACT KPI SCOREBOARDS (WITH UNITS & DL CELL THP NEXT TO DL USER THP) ---
     s_avail = (site_df["Availability Num"].sum() / max(site_df["Availability Denum"].sum(), 1)) * 100
     s_rrc = site_df["RRC Setup SR Num"].sum() / max(site_df["RRC Setup SR Denum"].sum(), 1)
     s_erab = site_df["ERAB Setup SR Num"].sum() / max(site_df["ERAB Setup SR Denum"].sum(), 1)
@@ -1443,29 +1445,31 @@ with tab_site:
     s_access = (s_rrc * s_erab * s_s1) * 100
     s_retain = (site_df["Retainability Num"].sum() / max(site_df["Retainability Denum"].sum(), 1)) * 100
     s_payload_gb = site_df["Traffic/Payload (MB)"].sum() / 1024
-    s_dl_thp = site_df["User Throughput DL (Mbps)"].mean()
+    s_dl_usr_thp = site_df["User Throughput DL (Mbps)"].mean()
+    s_dl_cell_thp = site_df["Cell Throughput DL (Mbps)"].mean()
     s_dl_prb = site_df["DL PRB Utilization (%)"].mean()
     s_max_users = site_df["Max Active User"].max()
 
     # Use true Average CQI if available in CSV, otherwise cleanly fallback to Good CQI (%)
     if site_df["Raw_Avg_CQI"].notna().any():
-        cqi_card_label = "AVG CQI"
+        cqi_card_label = "Avg CQI (Score)"
         s_cqi_val = site_df["Raw_Avg_CQI"].mean()
         cqi_card_str = f"{s_cqi_val:.2f}" if pd.notna(s_cqi_val) else "0.00"
     else:
-        cqi_card_label = "GOOD CQI"
+        cqi_card_label = "Good CQI (%)"
         s_cqi_val = site_df["Good CQI (%)"].mean()
         cqi_card_str = f"{s_cqi_val:.1f}%" if pd.notna(s_cqi_val) else "0.0%"
 
-    k1, k2, k3, k4, k5, k6, k7, k8 = st.columns(8)
-    k1.metric("4G AVAIL", f"{s_avail:.2f}%")
-    k2.metric("ACCESS SR", f"{s_access:.2f}%")
-    k3.metric("RETAIN SR", f"{s_retain:.2f}%")
-    k4.metric("PAYLOAD", f"{s_payload_gb:,.1f} GB")
-    k5.metric("DL USER THP", f"{s_dl_thp:.2f} Mbps" if pd.notna(s_dl_thp) else "0.00 Mbps")
-    k6.metric("DL PRB UTIL", f"{s_dl_prb:.1f}%" if pd.notna(s_dl_prb) else "0.0%")
-    k7.metric(cqi_card_label, cqi_card_str)
-    k8.metric("MAX ACTIVE USER", f"{int(s_max_users):,}" if pd.notna(s_max_users) else "0")
+    k1, k2, k3, k4, k5, k6, k7, k8, k9 = st.columns(9)
+    k1.metric("Availability (%)", f"{s_avail:.2f}%")
+    k2.metric("Accessibility (%)", f"{s_access:.2f}%")
+    k3.metric("Retainability (%)", f"{s_retain:.2f}%")
+    k4.metric("Total Payload (GB)", f"{s_payload_gb:,.1f} GB")
+    k5.metric("DL User Thp (Mbps)", f"{s_dl_usr_thp:.2f} Mbps" if pd.notna(s_dl_usr_thp) else "0.00 Mbps")
+    k6.metric("DL Cell Thp (Mbps)", f"{s_dl_cell_thp:.2f} Mbps" if pd.notna(s_dl_cell_thp) else "0.00 Mbps")
+    k7.metric("DL PRB Util (%)", f"{s_dl_prb:.1f}%" if pd.notna(s_dl_prb) else "0.0%")
+    k8.metric(cqi_card_label, cqi_card_str)
+    k9.metric("Max Active User (User)", f"{int(s_max_users):,}" if pd.notna(s_max_users) else "0")
 
     st.markdown("")
 
@@ -1505,9 +1509,7 @@ with tab_site:
             Total_Payload_GB=("Traffic/Payload (MB)", lambda x: x.sum() / 1024),
             DL_PRB=("DL PRB Utilization (%)", "mean"),
             Cell_DL_Thp=("Cell Throughput DL (Mbps)", "mean"),
-            Cell_UL_Thp=("Cell Throughput UL (Mbps)", "mean"),
             User_DL_Thp=("User Throughput DL (Mbps)", "mean"),
-            User_UL_Thp=("User Throughput UL (Mbps)", "mean"),
             UL_PRB=("UL PRB Utilization (%)", "mean"),
         )
         .sort_values("Time_Sort")
@@ -1529,20 +1531,8 @@ with tab_site:
     ts_df["Total Payload (GB)"] = pd.to_numeric(ts_df["Total_Payload_GB"], errors="coerce").round(2)
     ts_df["DL PRB (%)"] = pd.to_numeric(ts_df["DL_PRB"], errors="coerce").round(2)
     ts_df["UL PRB (%)"] = pd.to_numeric(ts_df["UL_PRB"], errors="coerce").round(2)
-
-    if ts_df["Cell_DL_Thp"].notna().any():
-        ts_df["DL_Thp_Plot"] = pd.to_numeric(ts_df["Cell_DL_Thp"], errors="coerce").round(2)
-        dl_thp_title = f"Avg of Cell DL Thp (Mbps) - {chart_suffix}"
-    else:
-        ts_df["DL_Thp_Plot"] = pd.to_numeric(ts_df["User_DL_Thp"], errors="coerce").round(2)
-        dl_thp_title = f"Avg of User DL Thp (Mbps) - {chart_suffix}"
-
-    if ts_df["Cell_UL_Thp"].notna().any():
-        ts_df["UL_Thp_Plot"] = pd.to_numeric(ts_df["Cell_UL_Thp"], errors="coerce").round(2)
-        ul_thp_title = f"Avg of Cell UL Thp (Mbps) - {chart_suffix}"
-    else:
-        ts_df["UL_Thp_Plot"] = pd.to_numeric(ts_df["User_UL_Thp"], errors="coerce").round(2)
-        ul_thp_title = f"Avg of User UL Thp (Mbps) - {chart_suffix}"
+    ts_df["Cell_DL_Thp_Plot"] = pd.to_numeric(ts_df["Cell_DL_Thp"], errors="coerce").round(2)
+    ts_df["User_DL_Thp_Plot"] = pd.to_numeric(ts_df["User_DL_Thp"], errors="coerce").round(2)
 
     def render_kpi_chart(df_plot, y_col, title_text, chart_type="line", baseline=None, y_fmt=".2f"):
         fig = go.Figure()
@@ -1622,9 +1612,9 @@ with tab_site:
 
     r3c1, r3c2, r3c3 = st.columns(3)
     with r3c1:
-        render_kpi_chart(ts_df, "DL_Thp_Plot", dl_thp_title, "line", y_fmt=".2f")
+        render_kpi_chart(ts_df, "Cell_DL_Thp_Plot", f"Avg of Cell DL Thp (Mbps) - {chart_suffix}", "line", y_fmt=".2f")
     with r3c2:
-        render_kpi_chart(ts_df, "UL_Thp_Plot", ul_thp_title, "line", y_fmt=".2f")
+        render_kpi_chart(ts_df, "User_DL_Thp_Plot", f"Avg of User DL Thp (Mbps) - {chart_suffix}", "line", y_fmt=".2f")
     with r3c3:
         render_kpi_chart(ts_df, "UL PRB (%)", f"Avg of UL PRB Utilization (%) - {chart_suffix}", "line", y_fmt=".2f")
 
@@ -1643,6 +1633,7 @@ with tab_site:
         "Payload (GB)",
         "DL PRB (%)",
         "DL Thp (Mbps)",
+        "DL Cell Thp (Mbps)",
         "Max Active User",
         cqi_rank_col,
         "Availability (%)",

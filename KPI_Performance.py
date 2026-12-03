@@ -1,4 +1,5 @@
 import base64
+import gc
 import glob
 import html
 import math
@@ -627,76 +628,93 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 
 
 # ---------------------------------------------------------
-# 4. DATA LOADERS: KPI CSV + TIMING ADVANCE CSV + ENGPAR EXCEL
+# 4. MEMORY-OPTIMIZED DATA LOADERS (KPI + LAZY TA + ENGPAR)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v24"
+CACHE_VERSION = "v25_opt"
 
 NEEDED_KPI_COLS = [
-    "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
-    "Transmission Type", "Satellite/MW Brand", "Provinsi", "Kab/Kota",
+    "Local Date", "Site ID", "Site ID Opsel", "Site Name",
+    "Satellite/MW Brand", "Provinsi", "Kab/Kota",
     "Status", "Status Kahar",
     "Availability (%)", "Availability Num", "Availability Denum",
     "Accessibility (%)", "RRC Setup SR Num", "RRC Setup SR Denum",
     "ERAB Setup SR Num", "ERAB Setup SR Denum",
     "S1 Signaling SR Num", "S1 Signaling SR Denum",
     "Retainability (%)", "Retainability Num", "Retainability Denum",
-    "Payload DL (MB)", "Payload UL (MB)", "Traffic/Payload (MB)",
-    "User Throughput DL (Mbps)", "User Throughput UL (Mbps)",
-    "Cell Throughput DL (Mbps)", "Cell Throughput UL (Mbps)",
+    "Traffic/Payload (MB)",
+    "User Throughput DL (Mbps)", "Cell Throughput DL (Mbps)",
     "DL PRB Utilization (%)", "UL PRB Utilization (%)",
     "Average CQI", "Avg CQI", "CQI", "Good CQI (%)",
-    "Average Active User", "Max Active User",
+    "Max Active User",
+]
+
+CAT_COLS = [
+    "Site ID", "Site ID Opsel", "Site Name",
+    "Satellite/MW Brand", "Provinsi", "Kab/Kota",
+    "Status", "Status Kahar", "Month_Label", "Week_Short", "Week_Label",
 ]
 
 
-@st.cache_data(show_spinner=False)
-def load_single_kpi_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
-    df = pd.read_csv(
-        filepath,
-        sep=None,
-        engine="python",
-        usecols=lambda c: c.strip() in NEEDED_KPI_COLS,
-    )
-    df.columns = [c.strip() for c in df.columns]
+def _get_folder_signature(files: list[str]) -> tuple:
+    return tuple((f, round(os.path.getmtime(f), 1)) for f in files)
 
-    df["Date_Parsed"] = pd.to_datetime(df["Local Date"], errors="coerce")
-    df["Year"] = df["Date_Parsed"].dt.year
-    df["Month_Period"] = df["Date_Parsed"].dt.to_period("M")
-    df["Month_Label"] = df["Date_Parsed"].dt.strftime("%b %Y")
 
-    w_per, _, w_code, w_label = build_sun_sat_week_cols(df["Date_Parsed"])
-    df["Week_Period"] = w_per
-    df["Week_Short"] = w_code
-    df["Week_Label"] = w_label
+@st.cache_data(show_spinner=False, max_entries=1)
+def load_all_kpi_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
+    if not file_sig:
+        return pd.DataFrame()
 
-    text_cols = {
-        "Local Date", "Site ID", "Site ID Opsel", "Site Name",
-        "Transmission Type", "Satellite/MW Brand", "Provinsi", "Kab/Kota",
-        "Status", "Status Kahar", "Date_Parsed", "Year",
-        "Month_Period", "Month_Label", "Week_Period", "Week_Short", "Week_Label",
-    }
-    for col in df.columns:
-        if col not in text_cols:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+    dfs = []
+    for filepath, _ in file_sig:
+        df = pd.read_csv(
+            filepath,
+            sep=None,
+            engine="python",
+            usecols=lambda c: c.strip() in NEEDED_KPI_COLS,
+        )
+        df.columns = [c.strip() for c in df.columns]
+        dfs.append(df)
+
+    full_df = pd.concat(dfs, ignore_index=True)
+    del dfs
+    gc.collect()
+
+    full_df["Date_Parsed"] = pd.to_datetime(full_df["Local Date"], errors="coerce")
+    full_df.drop(columns=["Local Date"], inplace=True, errors="ignore")
+
+    full_df["Year"] = full_df["Date_Parsed"].dt.year.astype("int16")
+    full_df["Month_Period"] = full_df["Date_Parsed"].dt.to_period("M")
+    full_df["Month_Label"] = full_df["Date_Parsed"].dt.strftime("%b %Y")
+
+    w_per, _, w_code, w_label = build_sun_sat_week_cols(full_df["Date_Parsed"])
+    full_df["Week_Period"] = w_per
+    full_df["Week_Short"] = w_code
+    full_df["Week_Label"] = w_label
+
+    skip_num = set(CAT_COLS) | {"Date_Parsed", "Year", "Month_Period", "Week_Period"}
+    for col in full_df.columns:
+        if col not in skip_num:
+            full_df[col] = pd.to_numeric(full_df[col], errors="coerce").astype("float32")
 
     avg_cqi_col = next(
-        (c for c in ["Average CQI", "Avg CQI", "CQI"] if c in df.columns and df[c].notna().any()),
+        (c for c in ["Average CQI", "Avg CQI", "CQI"] if c in full_df.columns and full_df[c].notna().any()),
         None,
     )
-    df["Raw_Avg_CQI"] = df[avg_cqi_col] if avg_cqi_col else float("nan")
-    if "Good CQI (%)" not in df.columns:
-        df["Good CQI (%)"] = float("nan")
+    full_df["Raw_Avg_CQI"] = full_df[avg_cqi_col].astype("float32") if avg_cqi_col else pd.Series(float("nan"), index=full_df.index, dtype="float32")
+    for extra_cqi in ["Average CQI", "Avg CQI", "CQI"]:
+        if extra_cqi in full_df.columns:
+            full_df.drop(columns=[extra_cqi], inplace=True)
 
-    return df
+    if "Good CQI (%)" not in full_df.columns:
+        full_df["Good CQI (%)"] = pd.Series(float("nan"), index=full_df.index, dtype="float32")
 
+    for c in CAT_COLS:
+        if c in full_df.columns:
+            full_df[c] = full_df[c].astype("category")
 
-def load_all_kpi_data(data_folder: str = DATA_FOLDER) -> pd.DataFrame:
-    files = sorted(glob.glob(os.path.join(data_folder, "*.csv")))
-    if not files:
-        return pd.DataFrame()
-    dfs = [load_single_kpi_csv(f, os.path.getmtime(f), CACHE_VERSION) for f in files]
-    return pd.concat(dfs, ignore_index=True)
+    gc.collect()
+    return full_df
 
 
 def discover_ta_files() -> list[str]:
@@ -712,33 +730,50 @@ def discover_ta_files() -> list[str]:
     return sorted(candidates)
 
 
-@st.cache_data(show_spinner=False)
-def load_single_ta_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
-    df = pd.read_csv(filepath, sep=None, engine="python")
-    df.columns = [c.strip() for c in df.columns]
-    if "ID Site" in df.columns and "Site ID" not in df.columns:
-        df["Site ID"] = df["ID Site"].astype(str).str.strip()
-    elif "Site ID" in df.columns:
-        df["Site ID"] = df["Site ID"].astype(str).str.strip()
-    else:
+@st.cache_data(show_spinner=False, max_entries=6)
+def load_ta_for_site_and_range(site_id: str, start_d, end_d, file_sig: tuple, version: str) -> pd.DataFrame:
+    """Lazy-load TA rows strictly for 1 site & date range so TA CSVs never bloat global RAM."""
+    if not file_sig or not site_id:
         return pd.DataFrame()
 
-    df["Date_Parsed"] = pd.to_datetime(df["Local Date"], errors="coerce")
+    needed_ta_cols = {"Local Date", "ID Site", "Site ID"}
     for idx in range(12):
-        for suffix in ["", " Num", " Denum"]:
-            col = f"Timing Advance Index-{idx}{suffix}"
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors="coerce")
-    return df
+        needed_ta_cols.add(f"Timing Advance Index-{idx}")
+        needed_ta_cols.add(f"Timing Advance Index-{idx} Num")
+        needed_ta_cols.add(f"Timing Advance Index-{idx} Denum")
 
+    matched_chunks = []
+    for filepath, _ in file_sig:
+        try:
+            for chunk in pd.read_csv(
+                filepath,
+                sep=None,
+                engine="python",
+                usecols=lambda c: c.strip() in needed_ta_cols,
+                chunksize=50000,
+            ):
+                chunk.columns = [c.strip() for c in chunk.columns]
+                sid_col = "ID Site" if "ID Site" in chunk.columns else ("Site ID" if "Site ID" in chunk.columns else None)
+                if not sid_col:
+                    continue
+                sub = chunk[chunk[sid_col].astype(str).str.strip() == site_id].copy()
+                if sub.empty:
+                    continue
+                sub["Date_Parsed"] = pd.to_datetime(sub["Local Date"], errors="coerce")
+                sub = sub[(sub["Date_Parsed"].dt.date >= start_d) & (sub["Date_Parsed"].dt.date <= end_d)]
+                if not sub.empty:
+                    for idx in range(12):
+                        for suffix in ["", " Num", " Denum"]:
+                            col = f"Timing Advance Index-{idx}{suffix}"
+                            if col in sub.columns:
+                                sub[col] = pd.to_numeric(sub[col], errors="coerce").astype("float32")
+                    matched_chunks.append(sub)
+        except Exception:
+            continue
 
-def load_all_ta_data() -> pd.DataFrame:
-    files = discover_ta_files()
-    if not files:
+    if not matched_chunks:
         return pd.DataFrame()
-    dfs = [load_single_ta_csv(f, os.path.getmtime(f), CACHE_VERSION) for f in files]
-    dfs = [d for d in dfs if not d.empty]
-    return pd.concat(dfs, ignore_index=True) if dfs else pd.DataFrame()
+    return pd.concat(matched_chunks, ignore_index=True)
 
 
 def discover_engpar_file() -> str | None:
@@ -757,7 +792,7 @@ def discover_engpar_file() -> str | None:
     return None
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=1)
 def load_engpar_data(filepath: str | None, mtime: float, version: str) -> pd.DataFrame:
     if not filepath or not os.path.exists(filepath):
         return pd.DataFrame()
@@ -776,7 +811,7 @@ def load_engpar_data(filepath: str | None, mtime: float, version: str) -> pd.Dat
     df["Site ID"] = df["Site ID"].astype(str).str.strip()
     for num_c in ["Lat NMS", "Long NMS", "Lat OSS", "Long OSS", "Tinggi Antenna", "Horizontal Beam", "Vertical Beam"]:
         if num_c in df.columns:
-            df[num_c] = pd.to_numeric(df[num_c], errors="coerce")
+            df[num_c] = pd.to_numeric(df[num_c], errors="coerce").astype("float32")
 
     df["Lat_Final"] = df["Lat OSS"].fillna(df["Lat NMS"]) if "Lat OSS" in df.columns else df.get("Lat NMS", float("nan"))
     df["Long_Final"] = df["Long OSS"].fillna(df["Long NMS"]) if "Long OSS" in df.columns else df.get("Long NMS", float("nan"))
@@ -784,11 +819,14 @@ def load_engpar_data(filepath: str | None, mtime: float, version: str) -> pd.Dat
 
 
 # ---------------------------------------------------------
-# 5. LOAD ALL DATASETS & GLOBAL SIDEBAR FILTERS
+# 5. LOAD DATASETS & GLOBAL SIDEBAR FILTERS
 # ---------------------------------------------------------
-with st.spinner("Memuat dataset KPI, Timing Advance & Engpar..."):
-    raw_df = load_all_kpi_data(DATA_FOLDER)
-    ta_raw_df = load_all_ta_data()
+kpi_files = sorted(glob.glob(os.path.join(DATA_FOLDER, "*.csv")))
+ta_files = discover_ta_files()
+ta_file_sig = _get_folder_signature(ta_files)
+
+with st.spinner("Memuat dataset KPI & Engpar..."):
+    raw_df = load_all_kpi_data_cached(_get_folder_signature(kpi_files), CACHE_VERSION)
     engpar_path = discover_engpar_file()
     engpar_df = load_engpar_data(
         engpar_path,
@@ -814,34 +852,36 @@ month_map = (
     .drop_duplicates()
     .sort_values("Month_Period")
 )
-all_month_labels = month_map["Month_Label"].tolist()
+all_month_labels = month_map["Month_Label"].astype(str).tolist()
 selected_months = st.sidebar.multiselect("Bulan", all_month_labels, default=all_month_labels)
 
-provinces = sorted(df_year["Provinsi"].dropna().unique().tolist())
+provinces = sorted(df_year["Provinsi"].dropna().astype(str).unique().tolist())
 selected_provs = st.sidebar.multiselect("Provinsi", provinces, default=provinces)
 
 avail_kabs = sorted(
-    df_year[df_year["Provinsi"].isin(selected_provs)]["Kab/Kota"].dropna().unique().tolist()
+    df_year[df_year["Provinsi"].astype(str).isin(selected_provs)]["Kab/Kota"].dropna().astype(str).unique().tolist()
 )
 selected_kabs = st.sidebar.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[])
 
-statuses = sorted(df_year["Status"].dropna().unique().tolist())
+statuses = sorted(df_year["Status"].dropna().astype(str).unique().tolist())
 selected_status = st.sidebar.multiselect("Status BAPL", statuses, default=statuses)
 
-kahar_list = sorted(df_year["Status Kahar"].dropna().unique().tolist())
+kahar_list = sorted(df_year["Status Kahar"].dropna().astype(str).unique().tolist())
 selected_kahar = st.sidebar.multiselect("Status Kahar", kahar_list, default=kahar_list)
 
 st.sidebar.divider()
 sla_threshold = st.sidebar.slider("Baseline / Target SLA (%)", 90.0, 99.5, 95.0, 0.5)
 
-filtered_df = df_year[
-    (df_year["Month_Label"].isin(selected_months))
-    & (df_year["Provinsi"].isin(selected_provs))
-    & (df_year["Status"].isin(selected_status))
-    & (df_year["Status Kahar"].isin(selected_kahar))
-]
+mask_global = (
+    df_year["Month_Label"].astype(str).isin(selected_months)
+    & df_year["Provinsi"].astype(str).isin(selected_provs)
+    & df_year["Status"].astype(str).isin(selected_status)
+    & df_year["Status Kahar"].astype(str).isin(selected_kahar)
+)
 if selected_kabs:
-    filtered_df = filtered_df[filtered_df["Kab/Kota"].isin(selected_kabs)]
+    mask_global = mask_global & df_year["Kab/Kota"].astype(str).isin(selected_kabs)
+
+filtered_df = df_year[mask_global]
 
 if filtered_df.empty:
     st.warning("Tidak ada data yang sesuai dengan kombinasi filter saat ini.")
@@ -2500,15 +2540,9 @@ with tab_analisa:
         with ac5:
             render_capture_button("KPI_RCA_Analysis", an_tag, "rca-capture-start", "rca-capture-end")
 
-    if not ta_raw_df.empty:
-        ta_period_df = ta_raw_df[
-            (ta_raw_df["Date_Parsed"].dt.date >= an_start_date)
-            & (ta_raw_df["Date_Parsed"].dt.date <= an_end_date)
-        ].copy()
-    else:
-        ta_period_df = pd.DataFrame()
-
-    rca_sites = build_site_summary(an_df)
+    
+        
+        rca_sites = build_site_summary(an_df)
     rca_diag_cols = rca_sites.apply(lambda r: diagnose_site_rca(r, engpar_df), axis=1)
     rca_sites = pd.concat([rca_sites, rca_diag_cols], axis=1)
 
@@ -2530,7 +2564,7 @@ with tab_analisa:
         s_daily_df["Accessibility (%)"] = s_daily_df["Accessibility (%)"].fillna(0.0)
         s_daily_df["Retainability (%)"] = s_daily_df["Retainability (%)"].fillna(0.0)
 
-        s_ta_df = ta_period_df[ta_period_df["Site ID"] == sel_sid] if not ta_period_df.empty else pd.DataFrame()
+        s_ta_df = load_ta_for_site_and_range(sel_sid, an_start_date, an_end_date, ta_file_sig, CACHE_VERSION)
         ta_stats = compute_ta_summary_for_site(s_ta_df)
         rf_geo = evaluate_rf_geometry(sel_sid, engpar_df)
         has_engpar = rf_geo.get("has_engpar", False)

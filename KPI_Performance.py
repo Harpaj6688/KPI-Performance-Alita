@@ -2358,7 +2358,7 @@ with tab_analisa:
             az_list = parse_slash_floats(eng_rec.get("Azimuth", 0), 0.0)
             mt_list = parse_slash_floats(eng_rec.get("M Tilt", 0), 0.0)
             et_list = parse_slash_floats(eng_rec.get("E Tilt", 0), 0.0)
-            vbw_val = float(eng_rec["Vertical Beam"]) if pd.notna(eng_rec.get("Vertical Beam"]) else 7.6
+            vbw_val = float(eng_rec.get("Vertical Beam")) if pd.notna(eng_rec.get("Vertical Beam")) else 7.6
             hbw_val = float(eng_rec["Horizontal Beam"]) if pd.notna(eng_rec["Horizontal Beam"]) else 118.0
             lte_band_str = str(eng_rec.get("LTE Band", "LTE 900"))
             tot_tilts = [

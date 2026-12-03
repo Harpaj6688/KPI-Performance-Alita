@@ -129,17 +129,9 @@ st.markdown(
         padding: 0;
     }
     .rca-exec-box li {
-        margin-bottom: 4px;
+        margin-bottom: 5px;
     }
 
-    /* Site Diagnostic Card */
-    .site-diag-card {
-        background: #FFFFFF;
-        border: 1px solid #CBD5E1;
-        border-radius: 8px;
-        padding: 10px 14px;
-        margin-bottom: 6px;
-    }
     .badge-crit {
         display: inline-block;
         background: #FEE2E2;
@@ -588,6 +580,19 @@ def haversine_km(lat1, lon1, lat2, lon2) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def initial_bearing_deg(lat1, lon1, lat2, lon2) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    y = math.sin(dl) * math.cos(p2)
+    x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+
+def angular_diff_deg(a: float, b: float) -> float:
+    d = abs(a - b) % 360.0
+    return 360.0 - d if d > 180.0 else d
+
+
 def destination_point(lat: float, lon: float, bearing_deg: float, dist_km: float):
     r = 6371.0
     ang = dist_km / r
@@ -625,7 +630,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. DATA LOADERS: KPI CSV + TIMING ADVANCE CSV + ENGPAR EXCEL
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v21"
+CACHE_VERSION = "v22"
 
 NEEDED_KPI_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -881,10 +886,10 @@ def compute_ta_summary_for_site(ta_df_sub: pd.DataFrame) -> dict | None:
         weighted_dist_sum += pct * mid_km
 
     dist_df = pd.DataFrame(rows)
-    near_pct = float(dist_df[dist_df["Index"] <= 3]["Share (%)"].sum())     # 0 - 1.4 km
-    mid_pct = float(dist_df[(dist_df["Index"] >= 4) & (dist_df["Index"] <= 5)]["Share (%)"].sum())  # 1.4 - 3.9 km
-    far_pct = float(dist_df[dist_df["Index"] >= 6]["Share (%)"].sum())     # > 3.9 km (Overshoot zone on rural 900MHz)
-    extreme_far_pct = float(dist_df[dist_df["Index"] >= 8]["Share (%)"].sum())  # > 7.8 km
+    near_pct = float(dist_df[dist_df["Index"] <= 3]["Share (%)"].sum())
+    mid_pct = float(dist_df[(dist_df["Index"] >= 4) & (dist_df["Index"] <= 5)]["Share (%)"].sum())
+    far_pct = float(dist_df[dist_df["Index"] >= 6]["Share (%)"].sum())
+    extreme_far_pct = float(dist_df[dist_df["Index"] >= 8]["Share (%)"].sum())
 
     cum = 0.0
     p90_km = 0.5
@@ -904,6 +909,92 @@ def compute_ta_summary_for_site(ta_df_sub: pd.DataFrame) -> dict | None:
         "p90_km": round(p90_km, 2),
         "avg_ta_km": round(avg_ta_km, 2),
         "total_samples": int(round(tot_samples)),
+    }
+
+
+def evaluate_rf_geometry(sel_sid: str, eng_df: pd.DataFrame) -> dict:
+    """Evaluate physical overshoot & directional neighbor overlap from Engpar."""
+    if eng_df.empty or sel_sid not in eng_df["Site ID"].values:
+        return {"has_engpar": False}
+
+    rec = eng_df[eng_df["Site ID"] == sel_sid].iloc[0]
+    h_ant = float(rec["Tinggi Antenna"]) if pd.notna(rec.get("Tinggi Antenna")) else 30.0
+    az_list = parse_slash_floats(rec.get("Azimuth", 0), 0.0)
+    mt_list = parse_slash_floats(rec.get("M Tilt", 0), 0.0)
+    et_list = parse_slash_floats(rec.get("E Tilt", 0), 0.0)
+    vbw = float(rec.get("Vertical Beam")) if pd.notna(rec.get("Vertical Beam")) else 7.6
+    hbw = float(rec.get("Horizontal Beam")) if pd.notna(rec.get("Horizontal Beam")) else 118.0
+    lte_band = str(rec.get("LTE Band", "LTE 900"))
+
+    tot_tilts = [
+        (mt_list[i] if i < len(mt_list) else mt_list[0]) + (et_list[i] if i < len(et_list) else et_list[0])
+        for i in range(len(az_list))
+    ]
+    min_tilt = min(tot_tilts) if tot_tilts else 0.0
+    avg_tilt = sum(tot_tilts) / max(len(tot_tilts), 1)
+    # Main lobe ground intersection (km); clamp min angle to 0.2 deg when 0 tilt
+    main_lobe_km = (h_ant / math.tan(math.radians(max(min_tilt, 0.2)))) / 1000.0
+
+    nearest_nbr = None
+    overlapping_nbrs = []
+    if pd.notna(rec.get("Lat_Final")) and pd.notna(rec.get("Long_Final")):
+        s_lat, s_lon = float(rec["Lat_Final"]), float(rec["Long_Final"])
+        others = eng_df[(eng_df["Site ID"] != sel_sid) & eng_df["Lat_Final"].notna() & eng_df["Long_Final"].notna()].copy()
+        if not others.empty:
+            others["Dist_km"] = others.apply(
+                lambda r: haversine_km(s_lat, s_lon, float(r["Lat_Final"]), float(r["Long_Final"])),
+                axis=1,
+            )
+            others = others.sort_values("Dist_km")
+            top_n = others.iloc[0]
+            brng_to_nbr = initial_bearing_deg(s_lat, s_lon, float(top_n["Lat_Final"]), float(top_n["Long_Final"]))
+            nearest_nbr = {
+                "site_id": str(top_n["Site ID"]),
+                "site_name": str(top_n["Site Name"]),
+                "dist_km": round(float(top_n["Dist_km"]), 2),
+                "bearing": round(brng_to_nbr, 1),
+            }
+
+            # Check directional beam overlap against neighbors within 5 km
+            for _, nr in others[others["Dist_km"] <= 5.0].iterrows():
+                d_km = float(nr["Dist_km"])
+                b_to = initial_bearing_deg(s_lat, s_lon, float(nr["Lat_Final"]), float(nr["Long_Final"]))
+                b_back = (b_to + 180.0) % 360.0
+                target_hits = any(angular_diff_deg(az, b_to) <= (hbw / 2.0) for az in az_list)
+                nbr_azs = parse_slash_floats(nr.get("Azimuth", 0), 0.0)
+                nbr_hbw = float(nr["Horizontal Beam"]) if pd.notna(nr.get("Horizontal Beam")) else 118.0
+                nbr_hits_back = any(angular_diff_deg(naz, b_back) <= (nbr_hbw / 2.0) for naz in nbr_azs)
+                if target_hits or nbr_hits_back:
+                    overlapping_nbrs.append(
+                        {
+                            "site_id": str(nr["Site ID"]),
+                            "site_name": str(nr["Site Name"]),
+                            "dist_km": round(d_km, 2),
+                            "target_hits": target_hits,
+                            "nbr_hits_back": nbr_hits_back,
+                        }
+                    )
+
+    phys_overshoot = (min_tilt == 0.0) or (
+        nearest_nbr is not None and main_lobe_km > max(nearest_nbr["dist_km"] * 1.2, 2.5)
+    )
+
+    return {
+        "has_engpar": True,
+        "rec": rec,
+        "h_ant": h_ant,
+        "az_list": az_list,
+        "mt_list": mt_list,
+        "et_list": et_list,
+        "vbw": vbw,
+        "hbw": hbw,
+        "lte_band": lte_band,
+        "min_tilt": min_tilt,
+        "avg_tilt": avg_tilt,
+        "main_lobe_km": round(main_lobe_km, 2),
+        "nearest_nbr": nearest_nbr,
+        "overlapping_nbrs": overlapping_nbrs,
+        "phys_overshoot": phys_overshoot,
     }
 
 
@@ -984,7 +1075,12 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
     return summary
 
 
-def diagnose_site_rca(row) -> pd.Series:
+def diagnose_site_rca(row, eng_df: pd.DataFrame) -> pd.Series:
+    sid = str(row["Site ID"])
+    rf_geo = evaluate_rf_geometry(sid, eng_df)
+    has_phys_overshoot = rf_geo.get("phys_overshoot", False)
+    has_nbr_overlap = len(rf_geo.get("overlapping_nbrs", [])) > 0
+
     av = row["Availability (%)"] if pd.notna(row["Availability (%)"]) else 100.0
     acc = row["Accessibility (%)"] if pd.notna(row["Accessibility (%)"]) else 100.0
     ret = row["Retainability (%)"] if pd.notna(row["Retainability (%)"]) else 100.0
@@ -1007,7 +1103,11 @@ def diagnose_site_rca(row) -> pd.Series:
 
     if acc >= 95.0:
         acc_rca = "Normal (>= 95%)"
-        acc_action = "Maintain parameter & monitoring"
+        acc_action = (
+            "Normal (>=95%), namun disarankan RET down-tilt 1°–2° untuk cegah overshoot ke neighbor"
+            if has_phys_overshoot
+            else "Maintain parameter & monitoring"
+        )
     else:
         if weakest_acc_comp == "S1 Signaling SR" or (s1 < 98.0 and s1 <= erab):
             acc_rca = "Satellite / S1 Backhaul Instability (Jitter / Packet Loss)"
@@ -1015,15 +1115,21 @@ def diagnose_site_rca(row) -> pd.Series:
         elif dl_prb >= 70.0 or users >= 60:
             acc_rca = f"Traffic & PRB Congestion ({weakest_acc_comp} Drop)"
             acc_action = "Optimasi admission control, load balancing & cek kapasitas PRB"
-        elif good_cqi < 75.0 or ul_prb >= 50.0:
-            acc_rca = f"Poor RF / Overshoot / Overlapping ({weakest_acc_comp} Drop)"
-            acc_action = "Cek TA overshoot, down-tilt antena, RSSI & overlapping sektor"
+        elif has_phys_overshoot or has_nbr_overlap or good_cqi < 75.0 or ul_prb >= 50.0:
+            acc_rca = f"Overshoot / Surrounding Overlap ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
+            acc_action = (
+                "Prioritas: Adjust RET down-tilt 1°–3° untuk batasi spillover ke surrounding site; "
+                "sekunder: audit timer T300/T302 FiberHome"
+            )
         elif av < 98.0:
             acc_rca = f"Cell Availability Flap / Node Reset ({weakest_acc_comp} Drop)"
             acc_action = "Cek alarm power/solar & log reboot eNodeB saat jam drop"
         else:
-            acc_rca = f"Signaling / Radio Setup Failure ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
-            acc_action = "Audit timer T300/T302 & trace cause code RRC/E-RAB fail"
+            acc_rca = f"RRC / Radio Setup Failure ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
+            acc_action = (
+                "Prioritas: Evaluasi RET down-tilt (cegah sporadic distant UE capture) & "
+                "audit timer T300/T302 / trace cause code FiberHome"
+            )
 
     if ret >= 95.0:
         ret_rca = "Normal (>= 95%)"
@@ -1035,15 +1141,15 @@ def diagnose_site_rca(row) -> pd.Series:
         elif s1 < 98.5:
             ret_rca = "Satellite / S1 Link Drop (Transport Release)"
             ret_action = "Periksa link satelit (rain fade / modem reset) & S1 path"
-        elif good_cqi < 75.0 or ul_prb >= 50.0:
-            ret_rca = "Radio Link Failure (Overshoot / Poor CQI / Overlapping)"
-            ret_action = "Optimasi tilt antena (G-Net Tilt), RLF timer (T310/N310) & cek interference"
+        elif has_phys_overshoot or has_nbr_overlap or good_cqi < 75.0 or ul_prb >= 50.0:
+            ret_rca = "Radio Link Failure (Overshoot / Surrounding Overlap / Poor CQI)"
+            ret_action = "Prioritas: Adjust RET down-tilt (G-Net Tilt) & cek handover margin ke neighbor; sekunder: RLF timer T310/N310"
         elif dl_prb >= 70.0 or users >= 60:
             ret_rca = "High Load / Resource Pre-emption Drop"
             ret_action = "Evaluasi QoS pre-emption & kapasitas user aktif"
         else:
             ret_rca = f"Abnormal Radio Release (eRAB Drop {100-ret:.2f}%)"
-            ret_action = "Cek top release cause counter (Radio vs Transport vs OM)"
+            ret_action = "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
 
     if av == 0:
         avail_rca = f"Full Sitedown ({down_d}/{tot_d} Hari Down Total)"
@@ -2202,7 +2308,6 @@ with tab_analisa:
     min_d_an = filtered_df["Date_Parsed"].min().date()
     max_d_an = filtered_df["Date_Parsed"].max().date()
 
-    # TOP CONTROL PANEL: Periode + Kategori + Site Level + Capture
     with st.container(border=True):
         ac1, ac2, ac3, ac4, ac5 = st.columns([0.85, 1.25, 1.05, 1.45, 0.72])
         with ac1:
@@ -2282,7 +2387,6 @@ with tab_analisa:
         with ac5:
             render_capture_button("KPI_RCA_Analysis", an_tag, "rca-capture-start", "rca-capture-end")
 
-    # Filter TA data using the exact same active date window (an_start_date .. an_end_date)
     if not ta_raw_df.empty:
         ta_period_df = ta_raw_df[
             (ta_raw_df["Date_Parsed"].dt.date >= an_start_date)
@@ -2291,12 +2395,10 @@ with tab_analisa:
     else:
         ta_period_df = pd.DataFrame()
 
-    # Build Site-Level KPI Summary & RCA
     rca_sites = build_site_summary(an_df)
-    rca_diag_cols = rca_sites.apply(diagnose_site_rca, axis=1)
+    rca_diag_cols = rca_sites.apply(lambda r: diagnose_site_rca(r, engpar_df), axis=1)
     rca_sites = pd.concat([rca_sites, rca_diag_cols], axis=1)
 
-    # CAPTURE START ANCHOR (TAB 3)
     st.markdown('<div id="rca-capture-start"></div>', unsafe_allow_html=True)
 
     # =====================================================
@@ -2313,9 +2415,8 @@ with tab_analisa:
         s_daily_df = an_df[an_df["Site ID"] == sel_sid].sort_values("Date_Parsed")
         s_ta_df = ta_period_df[ta_period_df["Site ID"] == sel_sid] if not ta_period_df.empty else pd.DataFrame()
         ta_stats = compute_ta_summary_for_site(s_ta_df)
-
-        has_engpar = (not engpar_df.empty) and (sel_sid in engpar_df["Site ID"].values)
-        eng_rec = engpar_df[engpar_df["Site ID"] == sel_sid].iloc[0] if has_engpar else None
+        rf_geo = evaluate_rf_geometry(sel_sid, engpar_df)
+        has_engpar = rf_geo.get("has_engpar", False)
 
         site_rca_meta = (
             f"Site: <b>{html.escape(sel_sid)} ({html.escape(str(s_rec['Site ID Opsel']))}) — {html.escape(str(s_rec['Site Name']))}</b> &nbsp;|&nbsp; "
@@ -2327,7 +2428,7 @@ with tab_analisa:
             unsafe_allow_html=True,
         )
 
-        # 1. KPI & RF Scorecards for Selected Site
+        # 1. KPI & RF Scorecards
         m1, m2, m3, m4, m5, m6, m7, m8 = st.columns(8)
         m1.metric("Availability (%)", f"{s_rec['Availability (%)']:.2f}%", f"Down: {int(s_rec['Down_Days'])} hr | Flap: {int(s_rec['Flap_Days'])} hr", delta_color="off")
         m2.metric("Accessibility (%)", f"{s_rec['Accessibility (%)']:.2f}%", f"RRC:{s_rec['RRC SR (%)']:.1f}% | ERAB:{s_rec['ERAB SR (%)']:.1f}%", delta_color="off")
@@ -2336,96 +2437,89 @@ with tab_analisa:
         m5.metric("Good CQI (%)", f"{s_rec['Good CQI (%)']:.1f}%", f"DL PRB: {s_rec['DL PRB (%)']:.1f}%", delta_color="off")
         m6.metric("Max Active User", f"{int(s_rec['Max Active User']):,}", f"Payload: {s_rec['Payload (GB)']:.1f} GB", delta_color="off")
         if ta_stats:
-            m7.metric("TA Far Zone (>3.9km)", f"{ta_stats['far_pct']:.1f}%", f"P90 Radius: ~{ta_stats['p90_km']:.1f} km", delta_color="off")
+            m7.metric("TA P90 / Far (>3.9km)", f"~{ta_stats['p90_km']:.1f} km", f"Far Share: {ta_stats['far_pct']:.1f}%", delta_color="off")
         else:
-            m7.metric("TA Far Zone (>3.9km)", "N/A", "Data TA belum tersedia", delta_color="off")
+            m7.metric("TA P90 / Far", "N/A", "Data TA belum tersedia", delta_color="off")
 
         if has_engpar:
-            h_ant = eng_rec["Tinggi Antenna"] if pd.notna(eng_rec["Tinggi Antenna"]) else 30.0
+            eng_rec = rf_geo["rec"]
+            h_ant_val = rf_geo["h_ant"]
+            az_list = rf_geo["az_list"]
+            mt_list = rf_geo["mt_list"]
+            et_list = rf_geo["et_list"]
+            vbw_val = rf_geo["vbw"]
+            hbw_val = rf_geo["hbw"]
+            lte_band_str = rf_geo["lte_band"]
             az_str = str(eng_rec.get("Azimuth", "-"))
             mt_str = str(eng_rec.get("M Tilt", "-"))
             et_str = str(eng_rec.get("E Tilt", "-"))
-            m8.metric("Antena H / Azimuth", f"{h_ant:.0f}m | {az_str}°", f"M-Tilt:{mt_str}° | E-Tilt:{et_str}°", delta_color="off")
+            m8.metric("Antena H / Azimuth", f"{h_ant_val:.0f}m | {az_str}°", f"M-Tilt:{mt_str}° | RET:{et_str}°", delta_color="off")
         else:
+            eng_rec = None
+            h_ant_val, az_list, mt_list, et_list, vbw_val, hbw_val = 30.0, [0.0], [0.0], [0.0], 7.6, 118.0
+            lte_band_str = "LTE 900"
             m8.metric("Engpar RF", "N/A", "Site belum ada di Engpar", delta_color="off")
 
-        # 2. Multi-Factor Automated Diagnostic Findings (Overshoot, Overlapping, Sitedown, eRAB Drop, Satellite)
+        # 2. Multi-Factor Automated Diagnostic Findings
         findings_html = []
-
-        # Extract Engpar RF metrics for Overshoot & Overlapping checks
-        if has_engpar:
-            h_ant_val = float(eng_rec["Tinggi Antenna"]) if pd.notna(eng_rec["Tinggi Antenna"]) else 30.0
-            az_list = parse_slash_floats(eng_rec.get("Azimuth", 0), 0.0)
-            mt_list = parse_slash_floats(eng_rec.get("M Tilt", 0), 0.0)
-            et_list = parse_slash_floats(eng_rec.get("E Tilt", 0), 0.0)
-            vbw_val = float(eng_rec.get("Vertical Beam")) if pd.notna(eng_rec.get("Vertical Beam")) else 7.6
-            hbw_val = float(eng_rec["Horizontal Beam"]) if pd.notna(eng_rec["Horizontal Beam"]) else 118.0
-            lte_band_str = str(eng_rec.get("LTE Band", "LTE 900"))
-            tot_tilts = [
-                (mt_list[i] if i < len(mt_list) else mt_list[0]) + (et_list[i] if i < len(et_list) else et_list[0])
-                for i in range(len(az_list))
-            ]
-            avg_tot_tilt = sum(tot_tilts) / max(len(tot_tilts), 1)
-            # Theoretical Main Lobe ground hit distance (km)
-            main_lobe_km = (h_ant_val / math.tan(math.radians(max(avg_tot_tilt, 0.5)))) / 1000.0
-        else:
-            h_ant_val, az_list, mt_list, et_list, vbw_val, hbw_val = 30.0, [0.0], [2.0], [2.0], 7.6, 118.0
-            lte_band_str = "LTE 900"
-            avg_tot_tilt = 4.0
-            main_lobe_km = 0.43
-
-        # Check A: Overshoot Analysis
         far_ta = ta_stats["far_pct"] if ta_stats else 0.0
         ext_ta = ta_stats["extreme_far_pct"] if ta_stats else 0.0
-        if (ta_stats and (far_ta >= 15.0 or ext_ta >= 5.0)) or (avg_tot_tilt <= 3.0 and h_ant_val >= 30.0 and s_rec["Good CQI (%)"] < 80.0):
+        nearest_nbr = rf_geo.get("nearest_nbr") if has_engpar else None
+        overlapping_nbrs = rf_geo.get("overlapping_nbrs", []) if has_engpar else []
+
+        # Check A: Physical & Traffic Overshoot Analysis
+        if has_engpar and (rf_geo["phys_overshoot"] or far_ta >= 15.0 or ext_ta >= 5.0):
             ov_badge = "<span class='badge-crit'>TERDETEKSI OVERSHOOT</span>"
+            nbr_cmp_txt = (
+                f"Jarak Main Lobe teoritis <b>{rf_geo['main_lobe_km']:.2f} km</b> melampaui neighbor terdekat "
+                f"<b>{html.escape(nearest_nbr['site_id'])} ({html.escape(nearest_nbr['site_name'])})</b> yang hanya berjarak <b>{nearest_nbr['dist_km']:.2f} km</b>. "
+                if nearest_nbr
+                else f"Jarak Main Lobe teoritis mencapai <b>{rf_geo['main_lobe_km']:.2f} km</b>. "
+            )
+            ta_note = (
+                f"Meskipun sampel TA dominan berada di jarak dekat (TA P90 ~<b>{ta_stats['p90_km']:.1f} km</b>, Far >3.9km: <b>{far_ta:.1f}%</b>), "
+                if (ta_stats and far_ta < 15.0)
+                else f"Sebaran TA jarak jauh (>3.9 km) mencapai <b>{far_ta:.1f}%</b> (TA P90 ~<b>{ta_stats['p90_km'] if ta_stats else 0:.1f} km</b>), "
+            )
             ov_desc = (
-                f"Sebaran TA jarak jauh (>3.9 km) mencapai <b>{far_ta:.1f}%</b> (>{'7.8 km'}: <b>{ext_ta:.1f}%</b>, P90 radius ~<b>{ta_stats['p90_km'] if ta_stats else 0:.1f} km</b>) "
-                f"dengan konfigurasi antena tinggi <b>{h_ant_val:.0f}m</b> ({html.escape(lte_band_str)}), Total Tilt rata-rata <b>{avg_tot_tilt:.1f}°</b> "
-                f"dan Good CQI <b>{s_rec['Good CQI (%)']:.1f}%</b>. Sinyal menjangkau terlalu jauh sehingga melemahkan UL/CQI di tepi sel. "
-                f"<i>Rekomendasi: Tambah down-tilt mekanikal/elektrikal 1°–2° (uji pada simulator G-Net Tilt di bawah).</i>"
+                f"Antena tinggi <b>{h_ant_val:.0f}m</b> ({html.escape(lte_band_str)}) masih menggunakan <b>M-Tilt {mt_str}° & RET {et_str}°</b> "
+                f"(Min Total Tilt = <b>{rf_geo['min_tilt']:.1f}°</b>). {nbr_cmp_txt}"
+                f"{ta_note}kondisi tilt 0° menyebabkan sinyal <i>spillover</i> ke area surrounding site sehingga user di sekitar neighbor sesekali ter-capture dengan UL lemah dan memicu <b>RRC/Access setup drop</b>. "
+                f"<i>Prioritas Aksi: Eksekusi RET down-tilt 1°–3° (uji pada simulator G-Net Tilt di bawah).</i>"
             )
         else:
             ov_badge = "<span class='badge-ok'>NORMAL (TIDAK OVERSHOOT)</span>"
             ov_desc = (
-                f"Sebaran TA dominan di area dekat–menengah (TA >3.9 km hanya <b>{far_ta:.1f}%</b>; "
-                f"Total Tilt rata-rata <b>{avg_tot_tilt:.1f}°</b> pada tinggi antena <b>{h_ant_val:.0f}m</b>). Cakupan sel terkendali."
+                f"Konfigurasi tilt antena (Total Tilt rata-rata <b>{rf_geo.get('avg_tilt', 0):.1f}°</b>, tinggi <b>{h_ant_val:.0f}m</b>) "
+                f"dan sebaran TA (Far >3.9 km: <b>{far_ta:.1f}%</b>) terkendali."
             )
         findings_html.append(f"<li>{ov_badge} <b>Analisa Overshoot Coverage:</b> {ov_desc}</li>")
 
-        # Check B: Overlapping & Interference Analysis
-        nearest_nbr_info = ""
-        min_nbr_km = 999.0
-        if has_engpar and pd.notna(eng_rec["Lat_Final"]) and pd.notna(eng_rec["Long_Final"]):
-            s_lat, s_lon = float(eng_rec["Lat_Final"]), float(eng_rec["Long_Final"])
-            other_eng = engpar_df[(engpar_df["Site ID"] != sel_sid) & engpar_df["Lat_Final"].notna() & engpar_df["Long_Final"].notna()]
-            if not other_eng.empty:
-                dists = other_eng.apply(lambda r: haversine_km(s_lat, s_lon, float(r["Lat_Final"]), float(r["Long_Final"])), axis=1)
-                min_idx = dists.idxmin()
-                min_nbr_km = float(dists.loc[min_idx])
-                nbr_row = other_eng.loc[min_idx]
-                nearest_nbr_info = f"Site tetangga terdekat: <b>{nbr_row['Site ID']} ({nbr_row['Site Name']})</b> berjarak <b>{min_nbr_km:.2f} km</b>."
-
-        sector_angle_gap = abs(az_list[1] - az_list[0]) if len(az_list) >= 2 else 180.0
-        if sector_angle_gap > 180:
-            sector_angle_gap = 360 - sector_angle_gap
-
-        if (len(az_list) >= 2 and sector_angle_gap < hbw_val * 0.85) or (min_nbr_km < 5.0 and far_ta >= 10.0) or (s_rec["Good CQI (%)"] < 75.0 and s_rec["DL PRB (%)"] < 50.0):
-            ol_badge = "<span class='badge-warn'>POTENSI OVERLAPPING / INTERFERENCE</span>"
+        # Check B: Directional Neighbor Overlapping & RF Interference
+        if has_engpar and (overlapping_nbrs or (s_rec["Good CQI (%)"] < 75.0 and s_rec["DL PRB (%)"] < 50.0)):
+            ol_badge = "<span class='badge-warn'>TERDETEKSI OVERLAPPING / SURROUNDING SPILLOVER</span>"
+            if overlapping_nbrs:
+                ov_list_str = ", ".join(
+                    [f"<b>{html.escape(n['site_id'])}</b> ({n['dist_km']:.2f} km)" for n in overlapping_nbrs[:3]]
+                )
+                dir_txt = f"Arah beam sektor (H-Beam <b>{hbw_val:.0f}°</b>) beririsan langsung dengan surrounding site dalam radius &lt;5 km: {ov_list_str}. "
+            else:
+                dir_txt = ""
             ol_desc = (
-                f"Good CQI rendah (<b>{s_rec['Good CQI (%)']:.1f}%</b>) meski DL PRB hanya <b>{s_rec['DL PRB (%)']:.1f}%</b>. "
-                f"Selisih azimuth antar sektor <b>{sector_angle_gap:.0f}°</b> vs Horizontal Beamwidth <b>{hbw_val:.0f}°</b>. "
-                f"{nearest_nbr_info} <i>Rekomendasi: Evaluasi pemisahan azimuth antar sektor & tilt agar tidak terjadi pilot pollution/overlapping.</i>"
+                f"{dir_txt}Good CQI tercatat <b>{s_rec['Good CQI (%)']:.1f}%</b> pada DL PRB <b>{s_rec['DL PRB (%)']:.1f}%</b>. "
+                f"<i>Rekomendasi: Sesuaikan RET down-tilt agar footprint sektor berhenti sebelum titik neighbor & evaluasi azimuth jika terjadi co-coverage.</i>"
             )
         else:
             ol_badge = "<span class='badge-ok'>OVERLAPPING TERKENDALI</span>"
-            ol_desc = (
-                f"Isolasi beam antar sektor baik (selisih azimuth <b>{sector_angle_gap:.0f}°</b>, H-Beam <b>{hbw_val:.0f}°</b>) "
-                f"dengan Good CQI <b>{s_rec['Good CQI (%)']:.1f}%</b>. {nearest_nbr_info}"
+            nbr_txt = (
+                f"Neighbor terdekat: <b>{html.escape(nearest_nbr['site_id'])}</b> ({nearest_nbr['dist_km']:.2f} km). "
+                if nearest_nbr
+                else ""
             )
-        findings_html.append(f"<li>{ol_badge} <b>Analisa Overlapping & Kualitas RF:</b> {ol_desc}</li>")
+            ol_desc = f"{nbr_txt}Isolasi beam antar sektor terjaga dengan Good CQI <b>{s_rec['Good CQI (%)']:.1f}%</b>."
+        findings_html.append(f"<li>{ol_badge} <b>Analisa Overlapping & Surrounding Site:</b> {ol_desc}</li>")
 
-        # Check C: Category-Specific Deep Root Cause (Availability, Accessibility, Retainability)
+        # Check C: Category-Specific Deep Root Cause
         if an_category in ("All Categories", "Availability"):
             av_cls = "badge-ok" if s_rec["Availability (%)"] >= sla_threshold else ("badge-crit" if s_rec["Availability (%)"] == 0 else "badge-warn")
             power_info = f" | Power: <b>{html.escape(str(eng_rec['Tipe Power']))}</b>" if has_engpar and pd.notna(eng_rec.get("Tipe Power")) else ""
@@ -2506,7 +2600,7 @@ with tab_analisa:
                     )
                 else:
                     st.info(
-                        f"Data Timing Advance (TA) untuk site **{sel_sid}** pada rentang tanggal **{an_start_date} – {an_end_date}** belum ditemukan di folder TA."
+                        f"Data Timing Advance (TA) untuk site **{sel_sid}** pada rentang tanggal **{an_start_date} – {an_end_date}** belum ditemukan di folder `Data_TA/`."
                     )
 
         with kpi_tr_col:
@@ -2567,7 +2661,6 @@ with tab_analisa:
         # 4. ROW 3: G-NET TILT (GOYKOV SOLUTIONS) COVERAGE & VERTICAL TILT SIMULATOR
         st.markdown("### 📡 Coverage Footprint & Vertical Tilt Profile (G-Net Tilt View)")
         if has_engpar:
-            # Interactive What-If Tilt Simulator Controls
             with st.container(border=True):
                 sim1, sim2, sim3, sim4 = st.columns([1.1, 1.0, 1.0, 1.3])
                 sector_choices = [f"Sector {i+1} (Az: {az_list[i]:.0f}°)" for i in range(len(az_list))]
@@ -2605,7 +2698,7 @@ with tab_analisa:
                 main_dist_m = h_ant_val / math.tan(math.radians(max(tot_sim_tilt, 0.2)))
                 lower_dist_m = h_ant_val / math.tan(math.radians(max(lower_3db_ang, 0.5)))
                 if upper_3db_ang > 0.25:
-                    upper_dist_m = min(h_ant_val / math.tan(math.radians(upper_3db_ang)), 12000.0)
+                    upper_dist_m = min(h_ant_val / math.tan(math.radians(upper_3db_ang)), 10000.0)
                     upper_label_txt = f"{upper_dist_m:,.0f} m ({upper_dist_m/1000:.2f} km)"
                 else:
                     upper_dist_m = 10000.0
@@ -2614,7 +2707,7 @@ with tab_analisa:
                 with sim4:
                     st.markdown(
                         f"<div style='font-size:0.78rem;line-height:1.4;padding-top:4px;'>"
-                        f"<b>Total Tilt:</b> {tot_sim_tilt:.1f}° (M:{sim_m_tilt:.1f}° + E:{sim_e_tilt:.1f}°) | <b>V-Beam:</b> {vbw_val:.1f}°<br>"
+                        f"<b>Total Tilt:</b> {tot_sim_tilt:.1f}° (M:{sim_m_tilt:.1f}° + RET:{sim_e_tilt:.1f}°) | <b>V-Beam:</b> {vbw_val:.1f}°<br>"
                         f"<b>Upper 3dB:</b> {upper_label_txt}<br>"
                         f"<b>Main Lobe:</b> {main_dist_m:,.0f} m ({main_dist_m/1000:.2f} km) | <b>Lower 3dB:</b> {lower_dist_m:,.0f} m"
                         f"</div>",
@@ -2630,8 +2723,9 @@ with tab_analisa:
                         f"<div style='font-size:0.83rem;font-weight:700;margin-bottom:2px;'>📐 G-Net Tilt Vertical Beam Profile — Sector {sel_sec_idx+1} (Az {az_list[sel_sec_idx]:.0f}°)</div>",
                         unsafe_allow_html=True,
                     )
-                    max_x_m = max(main_dist_m * 1.45, upper_dist_m * 1.08, (ta_stats["p90_km"] * 1000 * 1.2) if ta_stats else 1500.0, 1000.0)
-                    max_x_m = min(max_x_m, 12000.0)
+                    nbr_m = (nearest_nbr["dist_km"] * 1000.0) if nearest_nbr else 1500.0
+                    ta_p90_m = (ta_stats["p90_km"] * 1000.0) if ta_stats else 800.0
+                    max_x_m = min(max(main_dist_m * 1.15, nbr_m * 1.4, ta_p90_m * 1.4, 1500.0), 10000.0)
 
                     fig_gnet = go.Figure()
                     # Tower mast
@@ -2649,7 +2743,12 @@ with tab_analisa:
                     fig_gnet.add_trace(
                         go.Scatter(
                             x=[0, lower_dist_m, upper_dist_m, 0],
-                            y=[h_ant_val, 0, 0 if upper_3db_ang > 0.25 else max(0, h_ant_val - upper_dist_m * math.tan(math.radians(upper_3db_ang))), h_ant_val],
+                            y=[
+                                h_ant_val,
+                                0,
+                                0 if upper_3db_ang > 0.25 else max(0, h_ant_val - upper_dist_m * math.tan(math.radians(upper_3db_ang))),
+                                h_ant_val,
+                            ],
                             fill="toself",
                             fillcolor="rgba(243, 112, 33, 0.16)",
                             line=dict(color="rgba(243, 112, 33, 0)"),
@@ -2689,17 +2788,27 @@ with tab_analisa:
                             line=dict(color="#59A14F", width=1.6, dash="dot"),
                         )
                     )
-                    # Overlay actual UE P90 TA distance marker if TA exists
+                    # Overlay actual UE P90 TA distance marker
                     if ta_stats:
-                        ta_p90_m = min(ta_stats["p90_km"] * 1000.0, max_x_m)
                         fig_gnet.add_vline(
-                            x=ta_p90_m,
+                            x=min(ta_p90_m, max_x_m),
                             line_dash="dashdot",
                             line_color="#7C3AED",
                             line_width=1.4,
                             annotation_text=f"TA P90 (~{ta_stats['p90_km']:.1f}km)",
-                            annotation_position="top right",
+                            annotation_position="top left",
                             annotation_font=dict(size=9, color="#7C3AED"),
+                        )
+                    # Overlay Nearest Neighbor distance marker
+                    if nearest_nbr and nbr_m <= max_x_m:
+                        fig_gnet.add_vline(
+                            x=nbr_m,
+                            line_dash="dash",
+                            line_color="#D97706",
+                            line_width=1.5,
+                            annotation_text=f"Neighbor {nearest_nbr['site_id']} ({nearest_nbr['dist_km']:.2f}km)",
+                            annotation_position="bottom right",
+                            annotation_font=dict(size=9, color="#B45309"),
                         )
 
                     fig_gnet.update_layout(
@@ -2724,7 +2833,6 @@ with tab_analisa:
                         sector_colors = ["#F37021", "#1B3281", "#59A14F", "#E15759"]
                         fig_cov = go.Figure()
 
-                        # Plot nearby neighbor sites within 25 km
                         nbr_sub = engpar_df[
                             (engpar_df["Site ID"] != sel_sid)
                             & engpar_df["Lat_Final"].notna()
@@ -2751,7 +2859,6 @@ with tab_analisa:
                                     )
                                 )
 
-                        # Draw RF sector wedges using simulated tilt radius
                         for idx_s, az_deg in enumerate(az_list):
                             mt_s = sim_m_tilt if idx_s == sel_sec_idx else (mt_list[idx_s] if idx_s < len(mt_list) else mt_list[0])
                             et_s = sim_e_tilt if idx_s == sel_sec_idx else (et_list[idx_s] if idx_s < len(et_list) else et_list[0])
@@ -2771,7 +2878,6 @@ with tab_analisa:
                                 )
                             )
 
-                        # Center Tower Pin
                         fig_cov.add_trace(
                             go.Scattermap(
                                 lat=[c_lat],

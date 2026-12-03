@@ -23,7 +23,7 @@ st.markdown(
     <style>
     .block-container {
         padding-top: 2.75rem;
-        padding-bottom: 0.5rem;
+        padding-bottom: 0.75rem;
         padding-left: 1.1rem;
         padding-right: 1.1rem;
         max-width: 100%;
@@ -46,6 +46,23 @@ st.markdown(
     div[data-testid="stMetricLabel"] { font-size: 0.67rem; font-weight: 700; color: #475569; }
     div[data-testid="stMetricDelta"] { font-size: 0.68rem; }
     div[data-testid="stVerticalBlock"] > div { gap: 0.38rem; }
+
+    /* Compact Download Button under Scoreboards */
+    div[data-testid="stDownloadButton"] > button {
+        padding: 0.22rem 0.6rem;
+        font-size: 0.73rem;
+        font-weight: 600;
+        border-radius: 6px;
+        border: 1px solid #CBD5E1;
+        background-color: #FFFFFF;
+        color: #1E293B;
+        width: 100%;
+    }
+    div[data-testid="stDownloadButton"] > button:hover {
+        border-color: #1B3281;
+        color: #1B3281;
+        background-color: #F1F5F9;
+    }
 
     /* Capture-Ready Official Collaboration Header Banner */
     .collab-banner {
@@ -95,7 +112,26 @@ st.markdown(
         margin-top: 3px;
     }
 
-    /* Compact High-Density HTML Tables for 1-View SLA Monitoring */
+    /* Executive RCA Summary Callout */
+    .rca-exec-box {
+        background: #F8FAFC;
+        border: 1px solid #CBD5E1;
+        border-left: 5px solid #1B3281;
+        border-radius: 8px;
+        padding: 12px 16px;
+        font-size: 0.84rem;
+        line-height: 1.5;
+        color: #1E293B;
+    }
+    .rca-exec-box ul {
+        margin: 6px 0 2px 18px;
+        padding: 0;
+    }
+    .rca-exec-box li {
+        margin-bottom: 4px;
+    }
+
+    /* Compact High-Density HTML Tables */
     .sla-tbl-wrap {
         width: 100%;
         overflow-y: auto;
@@ -333,6 +369,9 @@ def render_capture_button(
                         scrollY: 0,
                         windowWidth: pDoc.documentElement.scrollWidth,
                         windowHeight: mainContainer.scrollHeight + 400,
+                        ignoreElements: function(el) {{
+                            return el && el.getAttribute && el.getAttribute('data-testid') === 'stDownloadButton';
+                        }},
                         onclone: function(clonedDoc) {{
                             const selectors = [
                                 'html', 'body', '#root',
@@ -478,7 +517,7 @@ def build_sun_sat_week_cols(dt_series: pd.Series):
 # 4. DATA LOADER (CACHED PER FILE)
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v19"
+CACHE_VERSION = "v20"
 
 NEEDED_COLS = [
     "Local Date", "Week", "Site ID", "Site ID Opsel", "Site Name",
@@ -528,7 +567,6 @@ def load_single_csv(filepath: str, mtime: float, version: str) -> pd.DataFrame:
         if col not in text_cols:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    # Separate true Average CQI from Good CQI (%) so fallback works cleanly
     avg_cqi_col = next(
         (c for c in ["Average CQI", "Avg CQI", "CQI"] if c in df.columns and df[c].notna().any()),
         None,
@@ -606,7 +644,7 @@ if filtered_df.empty:
     st.stop()
 
 # ---------------------------------------------------------
-# 6. SHARED HELPER FUNCTIONS
+# 6. SHARED HELPER FUNCTIONS & AUTOMATED RCA ENGINE
 # ---------------------------------------------------------
 nan_val = float("nan")
 
@@ -618,6 +656,7 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
             as_index=False,
         )
         .agg(
+            Total_Days=("Date_Parsed", "nunique"),
             Avail_Num=("Availability Num", "sum"),
             Avail_Denum=("Availability Denum", "sum"),
             RRC_Num=("RRC Setup SR Num", "sum"),
@@ -634,16 +673,33 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
             DL_Thp_Mbps=("User Throughput DL (Mbps)", "mean"),
             DL_Cell_Thp_Mbps=("Cell Throughput DL (Mbps)", "mean"),
             DL_PRB_Util=("DL PRB Utilization (%)", "mean"),
+            UL_PRB_Util=("UL PRB Utilization (%)", "mean"),
             Avg_CQI=("Raw_Avg_CQI", "mean"),
             Good_CQI=("Good CQI (%)", "mean"),
             Max_Active_User=("Max Active User", "max"),
             Down_Days=("Availability (%)", lambda x: int((x == 0).sum())),
+            Flap_Days=("Availability (%)", lambda x: int(((x > 0) & (x < 95.0)).sum())),
         )
     )
 
     summary["Availability (%)"] = pd.to_numeric(
         summary["Avail_Num"] / summary["Avail_Denum"].replace(0, nan_val) * 100, errors="coerce"
     ).round(2)
+
+    summary["RRC SR (%)"] = pd.to_numeric(
+        summary["RRC_Num"] / summary["RRC_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
+    summary["ERAB SR (%)"] = pd.to_numeric(
+        summary["ERAB_Num"] / summary["ERAB_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
+    summary["S1 SR (%)"] = pd.to_numeric(
+        summary["S1_Num"] / summary["S1_Den"].replace(0, nan_val) * 100, errors="coerce"
+    ).round(2)
+
+    summary["RRC Fail"] = (summary["RRC_Den"] - summary["RRC_Num"]).clip(lower=0).fillna(0).astype(int)
+    summary["ERAB Fail"] = (summary["ERAB_Den"] - summary["ERAB_Num"]).clip(lower=0).fillna(0).astype(int)
+    summary["S1 Fail"] = (summary["S1_Den"] - summary["S1_Num"]).clip(lower=0).fillna(0).astype(int)
+    summary["ERAB Drop Count"] = (summary["Ret_Den"] - summary["Ret_Num"]).clip(lower=0).fillna(0).astype(int)
 
     w_acc = (
         (summary["RRC_Num"] / summary["RRC_Den"].replace(0, nan_val))
@@ -655,17 +711,111 @@ def build_site_summary(df_source: pd.DataFrame) -> pd.DataFrame:
 
     w_ret = summary["Ret_Num"] / summary["Ret_Den"].replace(0, nan_val) * 100
     summary["Retainability (%)"] = pd.to_numeric(w_ret.fillna(summary["Retain_Mean"]), errors="coerce").round(2)
+    summary["eRAB Drop Rate (%)"] = (100.0 - summary["Retainability (%)"]).clip(lower=0).round(2)
 
     summary["Payload (GB)"] = pd.to_numeric(summary["Payload_GB"], errors="coerce").round(2)
     summary["DL Thp (Mbps)"] = pd.to_numeric(summary["DL_Thp_Mbps"], errors="coerce").round(2)
     summary["DL Cell Thp (Mbps)"] = pd.to_numeric(summary["DL_Cell_Thp_Mbps"], errors="coerce").round(2)
     summary["DL PRB (%)"] = pd.to_numeric(summary["DL_PRB_Util"], errors="coerce").round(2)
+    summary["UL PRB (%)"] = pd.to_numeric(summary["UL_PRB_Util"], errors="coerce").round(2)
     summary["Avg CQI"] = pd.to_numeric(summary["Avg_CQI"], errors="coerce").round(2)
     summary["Good CQI (%)"] = pd.to_numeric(summary["Good_CQI"], errors="coerce").round(2)
     summary["Max Active User"] = pd.to_numeric(summary["Max_Active_User"], errors="coerce").round(0)
     summary["Prov"] = summary["Provinsi"].map(lambda p: PROV_SHORT.get(p, p))
     summary["Label"] = summary["Site ID"] + " (" + summary["Site Name"].str[:14] + ")"
     return summary
+
+
+def diagnose_site_rca(row) -> pd.Series:
+    """Automated RAN Optimization Root Cause Engine per Site."""
+    av = row["Availability (%)"] if pd.notna(row["Availability (%)"]) else 100.0
+    acc = row["Accessibility (%)"] if pd.notna(row["Accessibility (%)"]) else 100.0
+    ret = row["Retainability (%)"] if pd.notna(row["Retainability (%)"]) else 100.0
+
+    rrc = row["RRC SR (%)"] if pd.notna(row["RRC SR (%)"]) else 100.0
+    erab = row["ERAB SR (%)"] if pd.notna(row["ERAB SR (%)"]) else 100.0
+    s1 = row["S1 SR (%)"] if pd.notna(row["S1 SR (%)"]) else 100.0
+
+    dl_prb = row["DL PRB (%)"] if pd.notna(row["DL PRB (%)"]) else 0.0
+    ul_prb = row["UL PRB (%)"] if pd.notna(row["UL PRB (%)"]) else 0.0
+    good_cqi = row["Good CQI (%)"] if pd.notna(row["Good CQI (%)"]) else 100.0
+    users = row["Max Active User"] if pd.notna(row["Max Active User"]) else 0.0
+    down_d = int(row["Down_Days"])
+    flap_d = int(row["Flap_Days"])
+    tot_d = max(int(row["Total_Days"]), 1)
+
+    # 1. Accessibility Driver & Root Cause
+    comp_map = {"RRC Setup SR": rrc, "E-RAB Setup SR": erab, "S1 Signaling SR": s1}
+    weakest_acc_comp = min(comp_map, key=comp_map.get)
+    weakest_acc_val = comp_map[weakest_acc_comp]
+
+    if acc >= 95.0:
+        acc_rca = "Normal (>= 95%)"
+        acc_action = "Maintain parameter & monitoring"
+    else:
+        if weakest_acc_comp == "S1 Signaling SR" or (s1 < 98.0 and s1 <= erab):
+            acc_rca = "Backhaul / S1 Transport Instability (Jitter / Satellite Link)"
+            acc_action = "Cek latency/packet loss VSAT & S1-MME link stability"
+        elif dl_prb >= 70.0 or users >= 60:
+            acc_rca = f"Traffic & PRB Congestion ({weakest_acc_comp} Drop)"
+            acc_action = "Optimasi admission control, load balancing & cek kapasitas PRB"
+        elif good_cqi < 75.0 or ul_prb >= 50.0:
+            acc_rca = f"Poor RF Quality / UL Interference ({weakest_acc_comp} Drop)"
+            acc_action = "Cek RSSI/UL interference, antenna tilt & coverage cell edge"
+        elif av < 98.0:
+            acc_rca = f"Cell Availability Flap / Node Reset ({weakest_acc_comp} Drop)"
+            acc_action = "Cek alarm power/solar & log reboot eNodeB saat jam drop"
+        else:
+            acc_rca = f"Signaling / Radio Setup Failure ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
+            acc_action = "Audit timer T300/T302 & trace cause code RRC/E-RAB fail"
+
+    # 2. Retainability (eRAB Drop) Root Cause
+    if ret >= 95.0:
+        ret_rca = "Normal (>= 95%)"
+        ret_action = "Maintain parameter & monitoring"
+    else:
+        if av < 98.0 and (down_d > 0 or flap_d > 0):
+            ret_rca = "Abrupt Cell Outage / Power Reset (Session Terputus)"
+            ret_action = "Investigasi kestabilan power supply / rectifier / VSAT modem"
+        elif s1 < 98.5:
+            ret_rca = "Backhaul / S1 Link Drop (Transport Release)"
+            ret_action = "Periksa link satelit (rain fade / modem reset) & S1 path"
+        elif good_cqi < 75.0 or ul_prb >= 50.0:
+            ret_rca = "Radio Link Failure (Poor CQI / Weak Coverage / UL Noise)"
+            ret_action = "Optimasi RLF timer (T310/N310), tilt antena & cek eksternal interference"
+        elif dl_prb >= 70.0 or users >= 60:
+            ret_rca = "High Load / Resource Pre-emption Drop"
+            ret_action = "Evaluasi QoS pre-emption & kapasitas user aktif"
+        else:
+            ret_rca = f"Abnormal Radio Release (eRAB Drop {100-ret:.2f}%)"
+            ret_action = "Cek top release cause counter (Radio vs Transport vs OM)"
+
+    # 3. Availability Root Cause Classification
+    if av == 0:
+        avail_rca = f"Full Sitedown ({down_d}/{tot_d} Hari Down Total)"
+        avail_action = "Prioritas dispatch FLM: cek power/solar, baterai & perangkat modem/RRU"
+    elif av < 95.0:
+        if down_d > 0:
+            avail_rca = f"Partial Outage ({down_d} Hari Down + {flap_d} Hari Flap)"
+            avail_action = "Investigasi historis outage & kestabilan sistem daya/transmisi"
+        else:
+            avail_rca = f"Intermittent Flap ({flap_d} Hari < 95%, Tanpa Full Down)"
+            avail_action = "Cek fluktuasi link satelit / transmisi MW & tegangan baterai malam hari"
+    else:
+        avail_rca = "Normal (>= 95%)"
+        avail_action = "Normal"
+
+    return pd.Series(
+        {
+            "Weakest Acc Comp": weakest_acc_comp,
+            "Accessibility RCA": acc_rca,
+            "Accessibility Action": acc_action,
+            "Retainability RCA": ret_rca,
+            "Retainability Action": ret_action,
+            "Availability RCA": avail_rca,
+            "Availability Action": avail_action,
+        }
+    )
 
 
 def format_period_delta(curr_val: int, prev_val: int, prev_label: str):
@@ -770,14 +920,14 @@ site_meta_df = (
 )
 
 # ---------------------------------------------------------
-# 7. MAIN NAVIGATION TABS (2 STREAMLINED TABS)
+# 7. MAIN NAVIGATION TABS (3 TABS: PROVINSI, SITE MONITOR, ANALISA RCA)
 # ---------------------------------------------------------
-tab_prov, tab_site = st.tabs(
-    ["🗺️ Dashboard Provinsi & SLA", "📡 Site-Level KPI Monitor"]
+tab_prov, tab_site, tab_analisa = st.tabs(
+    ["🗺️ Dashboard Provinsi & SLA", "📡 Site-Level KPI Monitor", "🧠 Analisa KPI & Root Cause"]
 )
 
 # =========================================================
-# TAB 1: DASHBOARD PROVINSI & SLA (FILTER ABOVE HEADER FOR CLEAN CAPTURE)
+# TAB 1: DASHBOARD PROVINSI & SLA
 # =========================================================
 with tab_prov:
     avail_months_sorted = (
@@ -923,10 +1073,24 @@ with tab_prov:
 
     focus_site_sum = build_site_summary(focus_df)
 
-    sitedown_curr = int((focus_site_sum["Availability (%)"] == 0).sum())
-    avail_breach_curr = int((focus_site_sum["Availability (%)"] < sla_threshold).sum())
-    access_breach_curr = int((focus_site_sum["Accessibility (%)"] < sla_threshold).sum())
-    retain_breach_curr = int((focus_site_sum["Retainability (%)"] < sla_threshold).sum())
+    # Contributor DataFrames for each of the 4 Scoreboards
+    df_sitedown_contrib = focus_site_sum[focus_site_sum["Availability (%)"] == 0].sort_values(
+        ["Down_Days", "Site ID"], ascending=[False, True]
+    )
+    df_avail_contrib = focus_site_sum[focus_site_sum["Availability (%)"] < sla_threshold].sort_values(
+        "Availability (%)", ascending=True
+    )
+    df_access_contrib = focus_site_sum[focus_site_sum["Accessibility (%)"] < sla_threshold].sort_values(
+        "Accessibility (%)", ascending=True
+    )
+    df_retain_contrib = focus_site_sum[focus_site_sum["Retainability (%)"] < sla_threshold].sort_values(
+        "Retainability (%)", ascending=True
+    )
+
+    sitedown_curr = len(df_sitedown_contrib)
+    avail_breach_curr = len(df_avail_contrib)
+    access_breach_curr = len(df_access_contrib)
+    retain_breach_curr = len(df_retain_contrib)
 
     if prev_compare_label and not prev_df.empty:
         prev_site_sum = build_site_summary(prev_df)
@@ -946,7 +1110,14 @@ with tab_prov:
         access_delta_str, access_delta_col = f"dari {len(focus_site_sum)} site aktif", "off"
         retain_delta_str, retain_delta_col = f"dari {len(focus_site_sum)} site aktif", "off"
 
-    # 4 Equal SLA Scoreboards Across Full Width
+    export_base_cols = [
+        "Provinsi", "Kab/Kota", "Site ID", "Site ID Opsel", "Site Name",
+        "Status", "Satellite/MW Brand", "Total_Days", "Down_Days",
+        "Availability (%)", "Accessibility (%)", "RRC SR (%)", "ERAB SR (%)", "S1 SR (%)",
+        "Retainability (%)", "eRAB Drop Rate (%)", "Payload (GB)", "DL PRB (%)", "Good CQI (%)", "Max Active User",
+    ]
+
+    # 4 Equal SLA Scoreboards + Contributor Download Buttons Across Full Width
     sc1, sc2, sc3, sc4 = st.columns(4)
     with sc1:
         st.metric(
@@ -955,12 +1126,28 @@ with tab_prov:
             delta=down_delta_str,
             delta_color=down_delta_col,
         )
+        st.download_button(
+            f"📥 Download Site List ({sitedown_curr})",
+            data=df_sitedown_contrib[export_base_cols].to_csv(index=False).encode("utf-8"),
+            file_name=f"sitedown_sites_{file_tag}.csv",
+            mime="text/csv",
+            disabled=(sitedown_curr == 0),
+            key="dl_sc_sitedown",
+        )
     with sc2:
         st.metric(
             label=f"⚠️ SLA Availability < {sla_threshold:.0f}% — {focus_badge_label}",
             value=f"{avail_breach_curr} Site",
             delta=avail_delta_str,
             delta_color=avail_delta_col,
+        )
+        st.download_button(
+            f"📥 Download Site List ({avail_breach_curr})",
+            data=df_avail_contrib[export_base_cols].to_csv(index=False).encode("utf-8"),
+            file_name=f"sla_avail_breach_{file_tag}.csv",
+            mime="text/csv",
+            disabled=(avail_breach_curr == 0),
+            key="dl_sc_avail",
         )
     with sc3:
         st.metric(
@@ -969,12 +1156,28 @@ with tab_prov:
             delta=access_delta_str,
             delta_color=access_delta_col,
         )
+        st.download_button(
+            f"📥 Download Site List ({access_breach_curr})",
+            data=df_access_contrib[export_base_cols].to_csv(index=False).encode("utf-8"),
+            file_name=f"sla_access_breach_{file_tag}.csv",
+            mime="text/csv",
+            disabled=(access_breach_curr == 0),
+            key="dl_sc_access",
+        )
     with sc4:
         st.metric(
             label=f"🔗 SLA Retainability < {sla_threshold:.0f}% — {focus_badge_label}",
             value=f"{retain_breach_curr} Site",
             delta=retain_delta_str,
             delta_color=retain_delta_col,
+        )
+        st.download_button(
+            f"📥 Download Site List ({retain_breach_curr})",
+            data=df_retain_contrib[export_base_cols].to_csv(index=False).encode("utf-8"),
+            file_name=f"sla_retain_breach_{file_tag}.csv",
+            mime="text/csv",
+            disabled=(retain_breach_curr == 0),
+            key="dl_sc_retain",
         )
 
     # Symmetric 3-Column Core Body
@@ -1211,9 +1414,7 @@ with tab_prov:
     # RIGHT COLUMN: Full-Height Worst Availability (< 95% SLA)
     with col_p_right:
         with st.container(border=True):
-            worst_avail_tab1 = focus_site_sum[focus_site_sum["Availability (%)"] < sla_threshold].sort_values(
-                "Availability (%)", ascending=True
-            )
+            worst_avail_tab1 = df_avail_contrib.copy()
             wa_h1, wa_h2 = st.columns([3.6, 1])
             with wa_h1:
                 st.markdown(
@@ -1223,7 +1424,7 @@ with tab_prov:
             with wa_h2:
                 st.download_button(
                     "CSV",
-                    data=worst_avail_tab1.to_csv(index=False).encode("utf-8"),
+                    data=worst_avail_tab1[export_base_cols].to_csv(index=False).encode("utf-8"),
                     file_name=f"worst_availability_{file_tag}.csv",
                     mime="text/csv",
                     key="dl_tab1_worst_avail",
@@ -1341,7 +1542,7 @@ with tab_prov:
 
 
 # =========================================================
-# TAB 2: SITE-LEVEL KPI MONITOR (HEADER BANNER + 9 SCOREBOARDS + 9-GRID KPI + TOP/WORST 10)
+# TAB 2: SITE-LEVEL KPI MONITOR
 # =========================================================
 with tab_site:
     min_date_avail = filtered_df["Date_Parsed"].min().date()
@@ -1427,7 +1628,7 @@ with tab_site:
         st.warning("Tidak ada data untuk site tersebut pada rentang tanggal yang dipilih.")
         st.stop()
 
-    # CAPTURE START ANCHOR (TAB 2: OFFICIAL BANNER -> SCOPE -> 9 SCOREBOARDS -> 9 KPI CHARTS)
+    # CAPTURE START ANCHOR (TAB 2)
     st.markdown('<div id="site-capture-start"></div>', unsafe_allow_html=True)
 
     st.markdown(
@@ -1437,7 +1638,7 @@ with tab_site:
 
     st.info(f"**Scope Grafik KPI:** {scope_title}")
 
-    # --- TOP 9 COMPACT KPI SCOREBOARDS (WITH UNITS & DL CELL THP NEXT TO DL USER THP) ---
+    # --- TOP 9 COMPACT KPI SCOREBOARDS ---
     s_avail = (site_df["Availability Num"].sum() / max(site_df["Availability Denum"].sum(), 1)) * 100
     s_rrc = site_df["RRC Setup SR Num"].sum() / max(site_df["RRC Setup SR Denum"].sum(), 1)
     s_erab = site_df["ERAB Setup SR Num"].sum() / max(site_df["ERAB Setup SR Denum"].sum(), 1)
@@ -1450,7 +1651,6 @@ with tab_site:
     s_dl_prb = site_df["DL PRB Utilization (%)"].mean()
     s_max_users = site_df["Max Active User"].max()
 
-    # Use true Average CQI if available in CSV, otherwise cleanly fallback to Good CQI (%)
     if site_df["Raw_Avg_CQI"].notna().any():
         cqi_card_label = "Avg CQI (Score)"
         s_cqi_val = site_df["Raw_Avg_CQI"].mean()
@@ -1473,7 +1673,7 @@ with tab_site:
 
     st.markdown("")
 
-    # --- AGGREGATE BY DATE CATEGORY (DAY / WEEK [SUN-SAT] / MONTH / YEAR) ---
+    # --- AGGREGATE BY DATE CATEGORY ---
     if date_granularity == "Day":
         site_df["Time_Sort"] = site_df["Date_Parsed"].dt.floor("D")
         site_df["Time_Label"] = site_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
@@ -1593,7 +1793,6 @@ with tab_site:
         with st.container(border=True):
             st.plotly_chart(fig, use_container_width=True)
 
-    # --- 3x3 GRID OF 9 KPI CHARTS ---
     r1c1, r1c2, r1c3 = st.columns(3)
     with r1c1:
         render_kpi_chart(ts_df, "Availability (%)", f"Avg of Availability (%) - {chart_suffix}", "line", baseline=sla_threshold, y_fmt=".2f")
@@ -1741,3 +1940,423 @@ with tab_site:
             plot_bgcolor="white",
         )
         st.plotly_chart(fig_worst10, use_container_width=True)
+
+
+# =========================================================
+# TAB 3: ANALISA KPI & AUTOMATED ROOT CAUSE ENGINE (RCA)
+# =========================================================
+with tab_analisa:
+    an_months_sorted = (
+        filtered_df[["Month_Period", "Month_Label"]]
+        .dropna()
+        .drop_duplicates()
+        .sort_values("Month_Period", ascending=False)
+    )
+    an_month_list = an_months_sorted["Month_Label"].tolist()
+
+    an_weeks_sorted = (
+        filtered_df[["Week_Period", "Week_Label"]]
+        .dropna()
+        .drop_duplicates()
+        .sort_values("Week_Period", ascending=False)
+    )
+    an_week_list = an_weeks_sorted["Week_Label"].tolist()
+
+    # Control Panel for Automated RCA
+    with st.container(border=True):
+        ac1, ac2, ac3, ac4 = st.columns([0.85, 1.45, 1.15, 0.85])
+        with ac1:
+            an_mode = st.radio(
+                "⏱️ Periode Analisa:",
+                ["Monthly", "Weekly", "All Filtered"],
+                horizontal=True,
+                key="an_period_mode",
+            )
+        if an_mode == "Monthly":
+            with ac2:
+                an_sel_month = st.selectbox("📅 Bulan Analisa:", an_month_list, index=0, key="an_month_sel")
+            an_df = filtered_df[filtered_df["Month_Label"] == an_sel_month].copy()
+            an_period_lbl = an_sel_month
+        elif an_mode == "Weekly":
+            with ac2:
+                an_sel_weeks = st.multiselect(
+                    "📅 Pilih Week Analisa:",
+                    an_week_list,
+                    default=[an_week_list[0]] if an_week_list else [],
+                    key="an_week_sel",
+                )
+            if not an_sel_weeks:
+                st.info("Pilih minimal 1 minggu untuk dianalisa.")
+                st.stop()
+            an_df = filtered_df[filtered_df["Week_Label"].isin(an_sel_weeks)].copy()
+            an_period_lbl = ", ".join(an_sel_weeks) if len(an_sel_weeks) <= 2 else f"{len(an_sel_weeks)} Weeks"
+        else:
+            with ac2:
+                st.markdown(
+                    f"<div style='padding-top:24px;font-size:0.83rem;color:#334155;'><b>Scope:</b> Seluruh Rentang Terfilter ({filtered_df['Date_Parsed'].min().strftime('%d %b %Y')} – {filtered_df['Date_Parsed'].max().strftime('%d %b %Y')})</div>",
+                    unsafe_allow_html=True,
+                )
+            an_df = filtered_df.copy()
+            an_period_lbl = "All Filtered Period"
+
+        with ac3:
+            an_pillar = st.selectbox(
+                "🔍 Fokus Pilar Analisa:",
+                [
+                    "All Pillars (Overview)",
+                    "1. Accessibility (RRC / E-RAB / S1)",
+                    "2. Retainability (eRAB Drop Rate)",
+                    "3. Availability (Sitedown & Flap)",
+                ],
+                index=0,
+                key="an_pillar_sel",
+            )
+
+        an_tag = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in an_period_lbl)
+        with ac4:
+            render_capture_button("KPI_RCA_Analysis", an_tag, "rca-capture-start", "rca-capture-end")
+
+    # Run Automated Site-Level & Network-Level RCA
+    rca_sites = build_site_summary(an_df)
+    rca_diag_cols = rca_sites.apply(diagnose_site_rca, axis=1)
+    rca_sites = pd.concat([rca_sites, rca_diag_cols], axis=1)
+
+    # Network-level weighted counters
+    net_avail = (an_df["Availability Num"].sum() / max(an_df["Availability Denum"].sum(), 1)) * 100
+    net_rrc = (an_df["RRC Setup SR Num"].sum() / max(an_df["RRC Setup SR Denum"].sum(), 1)) * 100
+    net_erab = (an_df["ERAB Setup SR Num"].sum() / max(an_df["ERAB Setup SR Denum"].sum(), 1)) * 100
+    net_s1 = (an_df["S1 Signaling SR Num"].sum() / max(an_df["S1 Signaling SR Denum"].sum(), 1)) * 100
+    net_acc = (net_rrc / 100.0) * (net_erab / 100.0) * (net_s1 / 100.0) * 100.0
+    net_ret = (an_df["Retainability Num"].sum() / max(an_df["Retainability Denum"].sum(), 1)) * 100
+    net_erab_drop = max(0.0, 100.0 - net_ret)
+
+    tot_rrc_fail = int(rca_sites["RRC Fail"].sum())
+    tot_erab_fail = int(rca_sites["ERAB Fail"].sum())
+    tot_s1_fail = int(rca_sites["S1 Fail"].sum())
+    tot_erab_drop_cnt = int(rca_sites["ERAB Drop Count"].sum())
+
+    acc_bad_df = rca_sites[rca_sites["Accessibility (%)"] < sla_threshold].sort_values("Accessibility (%)", ascending=True)
+    ret_bad_df = rca_sites[rca_sites["Retainability (%)"] < sla_threshold].sort_values("Retainability (%)", ascending=True)
+    av_bad_df = rca_sites[rca_sites["Availability (%)"] < sla_threshold].sort_values("Availability (%)", ascending=True)
+
+    # CAPTURE START ANCHOR (TAB 3)
+    st.markdown('<div id="rca-capture-start"></div>', unsafe_allow_html=True)
+
+    rca_meta_html = (
+        f"Periode Analisa: <b>{html.escape(an_period_lbl)}</b> &nbsp;|&nbsp; "
+        f"Total Site: <b>{len(rca_sites)} Site</b> &nbsp;|&nbsp; "
+        f"Baseline SLA: <b>{sla_threshold:.1f}%</b>"
+    )
+    st.markdown(
+        render_collab_banner("AUTOMATED KPI DIAGNOSTIC & ROOT CAUSE ANALYSIS", rca_meta_html),
+        unsafe_allow_html=True,
+    )
+
+    # 1. EXECUTIVE AUTO-DIAGNOSIS SUMMARY
+    fail_dict = {"RRC Setup": tot_rrc_fail, "E-RAB Setup": tot_erab_fail, "S1 Signaling": tot_s1_fail}
+    top_acc_fail_stage = max(fail_dict, key=fail_dict.get)
+    top_acc_fail_val = fail_dict[top_acc_fail_stage]
+
+    top_acc_reason = (
+        acc_bad_df["Accessibility RCA"].value_counts().index[0]
+        if not acc_bad_df.empty
+        else "Seluruh site memenuhi target SLA Accessibility"
+    )
+    top_ret_reason = (
+        ret_bad_df["Retainability RCA"].value_counts().index[0]
+        if not ret_bad_df.empty
+        else "Seluruh site memenuhi target SLA Retainability"
+    )
+    top_av_reason = (
+        av_bad_df["Availability RCA"].value_counts().index[0]
+        if not av_bad_df.empty
+        else "Seluruh site memenuhi target SLA Availability"
+    )
+
+    st.markdown(
+        f"""
+        <div class="rca-exec-box">
+            <b>🤖 Executive Automated Diagnosis — {html.escape(an_period_lbl)}:</b>
+            <ul>
+                <li><b>Accessibility ({net_acc:.2f}% | {len(acc_bad_df)} site &lt; {sla_threshold:.0f}%):</b>
+                    Kontributor kegagalan terbesar berasal dari fase <b>{top_acc_fail_stage}</b> ({top_acc_fail_val:,} failed attempts;
+                    RRC SR={net_rrc:.2f}%, E-RAB SR={net_erab:.2f}%, S1 SR={net_s1:.2f}%).
+                    Dominasi root cause site bermasalah: <b>{html.escape(top_acc_reason)}</b>.
+                </li>
+                <li><b>Retainability ({net_ret:.2f}% | eRAB Drop Rate {net_erab_drop:.2f}% | {len(ret_bad_df)} site &lt; {sla_threshold:.0f}%):</b>
+                    Tercatat <b>{tot_erab_drop_cnt:,} abnormal session releases</b>.
+                    Dominasi root cause session drop: <b>{html.escape(top_ret_reason)}</b>.
+                </li>
+                <li><b>Availability ({net_avail:.2f}% | {len(av_bad_df)} site &lt; {sla_threshold:.0f}%):</b>
+                    Terdiri dari <b>{int((rca_sites['Availability (%)'] == 0).sum())} site full down</b> dan
+                    <b>{int(((rca_sites['Availability (%)'] > 0) & (rca_sites['Availability (%)'] < sla_threshold)).sum())} site intermittent flap</b>.
+                    Pola dominan: <b>{html.escape(top_av_reason)}</b>.
+                </li>
+            </ul>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("")
+
+    # 2. PILLAR 1: ACCESSIBILITY DEEP RCA
+    if an_pillar in ("All Pillars (Overview)", "1. Accessibility (RRC / E-RAB / S1)"):
+        st.markdown("### 1️⃣ Deep Analisa Accessibility (RRC Setup vs E-RAB Setup vs S1 Signaling)")
+        a_c1, a_c2, a_c3 = st.columns([1.05, 1.15, 1.15])
+
+        with a_c1:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.83rem;font-weight:700;'>📊 Kontribusi Failed Attempts per Fase</div>", unsafe_allow_html=True)
+                acc_stage_df = pd.DataFrame(
+                    {
+                        "Fase": ["RRC Setup", "E-RAB Setup", "S1 Signaling"],
+                        "Success Rate (%)": [round(net_rrc, 2), round(net_erab, 2), round(net_s1, 2)],
+                        "Failed Attempts": [tot_rrc_fail, tot_erab_fail, tot_s1_fail],
+                    }
+                )
+                fig_acc_fail = px.bar(
+                    acc_stage_df,
+                    x="Fase",
+                    y="Failed Attempts",
+                    text="Failed Attempts",
+                    color="Fase",
+                    color_discrete_sequence=["#4E79A7", "#F28E2B", "#E15759"],
+                    hover_data={"Success Rate (%)": ":.2f"},
+                )
+                fig_acc_fail.update_traces(texttemplate="%{text:,}", textposition="outside")
+                fig_acc_fail.update_layout(
+                    height=265,
+                    margin=dict(l=10, r=10, t=22, b=10),
+                    showlegend=False,
+                    xaxis_title="",
+                    yaxis_title="Jumlah Gagal (Attempts)",
+                    plot_bgcolor="white",
+                )
+                st.plotly_chart(fig_acc_fail, use_container_width=True)
+
+        with a_c2:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🧭 Distribusi Root Cause Accessibility (< SLA)</div>", unsafe_allow_html=True)
+                if acc_bad_df.empty:
+                    st.success(f"Tidak ada site dengan Accessibility < {sla_threshold:.0f}% pada periode ini.")
+                else:
+                    acc_rca_cnt = acc_bad_df["Accessibility RCA"].value_counts().reset_index()
+                    acc_rca_cnt.columns = ["Root Cause", "Jumlah Site"]
+                    fig_acc_rca = px.bar(
+                        acc_rca_cnt.sort_values("Jumlah Site", ascending=True),
+                        x="Jumlah Site",
+                        y="Root Cause",
+                        orientation="h",
+                        text="Jumlah Site",
+                        color_discrete_sequence=["#1B3281"],
+                    )
+                    fig_acc_rca.update_traces(textposition="outside", cliponaxis=False)
+                    fig_acc_rca.update_layout(
+                        height=265,
+                        margin=dict(l=5, r=30, t=22, b=10),
+                        xaxis_title="Site",
+                        yaxis_title="",
+                        plot_bgcolor="white",
+                    )
+                    st.plotly_chart(fig_acc_rca, use_container_width=True)
+
+        with a_c3:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🔬 Korelasi Accessibility vs RF Quality (Good CQI) & Load</div>", unsafe_allow_html=True)
+                scat_acc = rca_sites.dropna(subset=["Accessibility (%)", "Good CQI (%)"]).copy()
+                if not scat_acc.empty:
+                    fig_scat_acc = px.scatter(
+                        scat_acc,
+                        x="Good CQI (%)",
+                        y="Accessibility (%)",
+                        size="DL PRB (%)",
+                        color="Prov",
+                        hover_name="Site ID",
+                        hover_data=["Site Name", "RRC SR (%)", "ERAB SR (%)", "S1 SR (%)", "DL PRB (%)"],
+                    )
+                    fig_scat_acc.add_hline(y=sla_threshold, line_dash="dash", line_color="#E15759", line_width=1.1)
+                    fig_scat_acc.add_vline(x=75.0, line_dash="dot", line_color="#64748B", line_width=1.0)
+                    fig_scat_acc.update_layout(
+                        height=265,
+                        margin=dict(l=10, r=10, t=22, b=10),
+                        legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, title="", font=dict(size=8.5)),
+                        plot_bgcolor="white",
+                    )
+                    st.plotly_chart(fig_scat_acc, use_container_width=True)
+
+        if not acc_bad_df.empty:
+            st.markdown(f"**📋 Daftar Site Accessibility < {sla_threshold:.0f}% & Diagnosa Otomatis ({len(acc_bad_df)} Site):**")
+            acc_show_cols = [
+                "Prov", "Site ID", "Site Name", "Satellite/MW Brand",
+                "Accessibility (%)", "RRC SR (%)", "ERAB SR (%)", "S1 SR (%)",
+                "DL PRB (%)", "Good CQI (%)", "Availability (%)",
+                "Accessibility RCA", "Accessibility Action",
+            ]
+            st.dataframe(acc_bad_df[acc_show_cols], use_container_width=True, hide_index=True)
+
+    # 3. PILLAR 2: RETAINABILITY (eRAB DROP) DEEP RCA
+    if an_pillar in ("All Pillars (Overview)", "2. Retainability (eRAB Drop Rate)"):
+        st.markdown("### 2️⃣ Deep Analisa Retainability & eRAB Drop Rate")
+        r_c1, r_c2 = st.columns([1.05, 1.25])
+
+        with r_c1:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🧭 Distribusi Root Cause Session Drop (< SLA)</div>", unsafe_allow_html=True)
+                if ret_bad_df.empty:
+                    st.success(f"Tidak ada site dengan Retainability < {sla_threshold:.0f}% pada periode ini.")
+                else:
+                    ret_rca_cnt = ret_bad_df["Retainability RCA"].value_counts().reset_index()
+                    ret_rca_cnt.columns = ["Root Cause", "Jumlah Site"]
+                    fig_ret_rca = px.bar(
+                        ret_rca_cnt.sort_values("Jumlah Site", ascending=True),
+                        x="Jumlah Site",
+                        y="Root Cause",
+                        orientation="h",
+                        text="Jumlah Site",
+                        color_discrete_sequence=["#E15759"],
+                    )
+                    fig_ret_rca.update_traces(textposition="outside", cliponaxis=False)
+                    fig_ret_rca.update_layout(
+                        height=255,
+                        margin=dict(l=5, r=30, t=20, b=10),
+                        xaxis_title="Site",
+                        yaxis_title="",
+                        plot_bgcolor="white",
+                    )
+                    st.plotly_chart(fig_ret_rca, use_container_width=True)
+
+        with r_c2:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🔬 Korelasi eRAB Drop Rate (%) vs Radio Quality & Availability</div>", unsafe_allow_html=True)
+                scat_ret = rca_sites.dropna(subset=["eRAB Drop Rate (%)", "Good CQI (%)"]).copy()
+                if not scat_ret.empty:
+                    fig_scat_ret = px.scatter(
+                        scat_ret,
+                        x="Good CQI (%)",
+                        y="eRAB Drop Rate (%)",
+                        size="ERAB Drop Count",
+                        color="Prov",
+                        hover_name="Site ID",
+                        hover_data=["Site Name", "Retainability (%)", "Availability (%)", "UL PRB (%)", "DL PRB (%)"],
+                    )
+                    fig_scat_ret.add_hline(y=100.0 - sla_threshold, line_dash="dash", line_color="#E15759", line_width=1.1)
+                    fig_scat_ret.update_layout(
+                        height=255,
+                        margin=dict(l=10, r=10, t=20, b=10),
+                        legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, title="", font=dict(size=8.5)),
+                        plot_bgcolor="white",
+                    )
+                    st.plotly_chart(fig_scat_ret, use_container_width=True)
+
+        if not ret_bad_df.empty:
+            st.markdown(f"**📋 Daftar Site Retainability < {sla_threshold:.0f}% & Diagnosa Otomatis ({len(ret_bad_df)} Site):**")
+            ret_show_cols = [
+                "Prov", "Site ID", "Site Name", "Satellite/MW Brand",
+                "Retainability (%)", "eRAB Drop Rate (%)", "ERAB Drop Count",
+                "Availability (%)", "S1 SR (%)", "Good CQI (%)", "UL PRB (%)",
+                "Retainability RCA", "Retainability Action",
+            ]
+            st.dataframe(ret_bad_df[ret_show_cols], use_container_width=True, hide_index=True)
+
+    # 4. PILLAR 3: AVAILABILITY DEEP RCA
+    if an_pillar in ("All Pillars (Overview)", "3. Availability (Sitedown & Flap)"):
+        st.markdown("### 3️⃣ Deep Analisa Availability (Full Sitedown vs Intermittent Flap & Transmisi)")
+        v_c1, v_c2 = st.columns([1.05, 1.25])
+
+        with v_c1:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.83rem;font-weight:700;'>🛰️ Availability per Jenis Transmisi / Satelit</div>", unsafe_allow_html=True)
+                tx_df = (
+                    an_df.groupby("Satellite/MW Brand", as_index=False)
+                    .agg(
+                        Total_Site=("Site ID", "nunique"),
+                        Num=("Availability Num", "sum"),
+                        Den=("Availability Denum", "sum"),
+                    )
+                )
+                tx_df["Availability (%)"] = pd.to_numeric(
+                    tx_df["Num"] / tx_df["Den"].replace(0, nan_val) * 100, errors="coerce"
+                ).round(2)
+                tx_df = tx_df.sort_values("Availability (%)", ascending=True)
+
+                fig_tx = px.bar(
+                    tx_df,
+                    x="Availability (%)",
+                    y="Satellite/MW Brand",
+                    orientation="h",
+                    text="Availability (%)",
+                    color_discrete_sequence=["#4E79A7"],
+                    hover_data={"Total_Site": True},
+                )
+                fig_tx.update_traces(texttemplate=" %{text:.2f}%", textposition="outside", cliponaxis=False)
+                fig_tx.add_vline(x=sla_threshold, line_dash="dash", line_color="#E15759", line_width=1.1)
+                min_tx = float(tx_df["Availability (%)"].min()) if not tx_df.empty else 85.0
+                fig_tx.update_layout(
+                    height=250,
+                    margin=dict(l=5, r=48, t=20, b=10),
+                    xaxis=dict(range=[max(70.0, min_tx - 3.0), 100.5], title=""),
+                    yaxis=dict(title=""),
+                    plot_bgcolor="white",
+                )
+                st.plotly_chart(fig_tx, use_container_width=True)
+
+        with v_c2:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.83rem;font-weight:700;'>📉 Klasifikasi Pola Outage Site (< SLA)</div>", unsafe_allow_html=True)
+                if av_bad_df.empty:
+                    st.success(f"Seluruh site memenuhi target SLA Availability >= {sla_threshold:.0f}%.")
+                else:
+                    av_cat = pd.DataFrame(
+                        {
+                            "Kategori Outage": [
+                                "Full Sitedown (0% Sepanjang Periode)",
+                                "Partial Outage (Ada Hari Full Down + Flap)",
+                                "Intermittent Flap (< 95% Tanpa Full Down)",
+                            ],
+                            "Jumlah Site": [
+                                int((av_bad_df["Availability (%)"] == 0).sum()),
+                                int(((av_bad_df["Availability (%)"] > 0) & (av_bad_df["Down_Days"] > 0)).sum()),
+                                int(((av_bad_df["Availability (%)"] > 0) & (av_bad_df["Down_Days"] == 0)).sum()),
+                            ],
+                        }
+                    )
+                    fig_av_cat = px.bar(
+                        av_cat,
+                        x="Kategori Outage",
+                        y="Jumlah Site",
+                        text="Jumlah Site",
+                        color="Kategori Outage",
+                        color_discrete_sequence=["#E15759", "#F28E2B", "#4E79A7"],
+                    )
+                    fig_av_cat.update_traces(textposition="outside")
+                    fig_av_cat.update_layout(
+                        height=250,
+                        margin=dict(l=10, r=10, t=20, b=10),
+                        showlegend=False,
+                        xaxis_title="",
+                        yaxis_title="Site",
+                        plot_bgcolor="white",
+                    )
+                    st.plotly_chart(fig_av_cat, use_container_width=True)
+
+        if not av_bad_df.empty:
+            st.markdown(f"**📋 Daftar Site Availability < {sla_threshold:.0f}% & Klasifikasi Outage ({len(av_bad_df)} Site):**")
+            av_show_cols = [
+                "Prov", "Kab/Kota", "Site ID", "Site Name", "Status", "Satellite/MW Brand",
+                "Total_Days", "Down_Days", "Flap_Days", "Availability (%)",
+                "Availability RCA", "Availability Action",
+            ]
+            st.dataframe(av_bad_df[av_show_cols], use_container_width=True, hide_index=True)
+
+    # CAPTURE END ANCHOR (TAB 3)
+    st.markdown('<div id="rca-capture-end"></div>', unsafe_allow_html=True)
+
+    st.divider()
+    st.download_button(
+        f"📥 Download Full Automated RCA Report ({len(rca_sites)} Site — {an_period_lbl})",
+        data=rca_sites.to_csv(index=False).encode("utf-8"),
+        file_name=f"Full_KPI_RCA_Report_{an_tag}.csv",
+        mime="text/csv",
+        key="dl_full_rca_report",
+    )

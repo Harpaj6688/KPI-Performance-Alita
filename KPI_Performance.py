@@ -10,82 +10,14 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
-
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & FULL-FIT GPU SCALE (PRESISI CHART & MAP)
+# 1. PAGE CONFIG & CLEAN RESPONSIVE STYLING (NO SIDEBAR)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="MSS PT. Alita Praya Mitra | SLA & KPI Monitor",
     page_icon="📡",
     layout="wide",
     initial_sidebar_state="collapsed",
-)
-
-components.html(
-    """
-    <script>
-    (function() {
-        let lastScale = 1;
-        function applyMobileFitScale() {
-            try {
-                const win = window.parent;
-                const doc = win.document;
-                const vw = doc.documentElement.clientWidth || win.innerWidth;
-                const targetW = 1280;
-                const container = doc.querySelector('[data-testid="stMainBlockContainer"]') || doc.querySelector('.block-container');
-                if (!container) return;
-
-                if (vw > 0 && vw < targetW) {
-                    const scale = Math.max(0.28, (vw - 4) / targetW);
-                    container.style.width = targetW + 'px';
-                    container.style.minWidth = targetW + 'px';
-                    container.style.maxWidth = targetW + 'px';
-                    container.style.zoom = '1';
-                    container.style.transformOrigin = 'top left';
-                    container.style.transform = 'scale(' + scale.toFixed(4) + ')';
-                    container.style.margin = '0';
-
-                    // Sesuaikan tinggi wrapper luar agar tidak ada ruang kosong di bawah halaman
-                    const rawH = container.scrollHeight;
-                    if (container.parentElement && rawH > 0) {
-                        container.parentElement.style.height = Math.ceil(rawH * scale + 24) + 'px';
-                        container.parentElement.style.overflow = 'hidden';
-                    }
-
-                    if (Math.abs(scale - lastScale) > 0.01) {
-                        lastScale = scale;
-                        win.dispatchEvent(new Event('resize'));
-                    }
-                } else {
-                    container.style.width = '';
-                    container.style.minWidth = '';
-                    container.style.maxWidth = '100%';
-                    container.style.zoom = '1';
-                    container.style.transform = '';
-                    container.style.transformOrigin = '';
-                    if (container.parentElement) {
-                        container.parentElement.style.height = '';
-                        container.parentElement.style.overflow = '';
-                    }
-                    lastScale = 1;
-                }
-            } catch (e) {}
-        }
-
-        applyMobileFitScale();
-        setTimeout(applyMobileFitScale, 300);
-        setTimeout(applyMobileFitScale, 1000);
-        window.parent.addEventListener('resize', applyMobileFitScale);
-        window.parent.addEventListener('orientationchange', () => setTimeout(applyMobileFitScale, 250));
-
-        try {
-            const obs = new MutationObserver(() => requestAnimationFrame(applyMobileFitScale));
-            obs.observe(window.parent.document.body, { childList: true, subtree: true });
-        } catch (e) {}
-    })();
-    </script>
-    """,
-    height=0,
 )
 
 st.markdown(
@@ -97,14 +29,9 @@ st.markdown(
         width: 0 !important;
     }
 
-    html, body, [data-testid="stAppViewContainer"], section[data-testid="stMain"] {
-        overflow-x: hidden !important;
-        max-width: 100vw !important;
-    }
-
-    .block-container, [data-testid="stMainBlockContainer"] {
+    .block-container {
         padding: 2.2rem 1.1rem 0.85rem 1.1rem !important;
-        max-width: 100%;
+        max-width: 100% !important;
     }
     div[data-testid="stTabs"] button[role="tab"] { padding: 6px 0; font-weight: 600; font-size: 0.86rem; }
     div[data-testid="stMetric"], div[data-testid="metric-container"] {
@@ -148,7 +75,7 @@ st.markdown(
     .badge-warn { background: #FEF3C7; color: #B45309; border: 1px solid #FCD34D; }
     .badge-ok { background: #DCFCE7; color: #15803D; border: 1px solid #86EFAC; }
     .sla-tbl-wrap {
-        width: 100%; overflow-y: auto; overflow-x: hidden; border: 1px solid #E2E8F0;
+        width: 100%; overflow-y: auto; overflow-x: auto; border: 1px solid #E2E8F0;
         border-radius: 6px; background: #FFFFFF;
     }
     .sla-tbl { width: 100%; border-collapse: collapse; font-size: 11px; line-height: 1.25; color: #1E293B; table-layout: fixed; }
@@ -159,10 +86,29 @@ st.markdown(
     .sla-tbl tbody td { padding: 3.5px 6px; border-bottom: 1px solid #F1F5F9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sla-tbl tbody tr:hover { background-color: #F8FAFC; }
 
-    /* Jaga kolom tetap horizontal sejajar (tidak bertumpuk ke bawah) saat di-scale */
-    @media screen and (max-width: 1280px) {
-        div[data-testid="stHorizontalBlock"] {
-            flex-wrap: nowrap !important;
+    /* Penyesuaian proporsional header banner & tab saat dibuka di layar HP */
+    @media screen and (max-width: 960px) {
+        .block-container {
+            padding: 1.8rem 0.65rem 0.75rem 0.65rem !important;
+        }
+        .collab-banner {
+            padding: 8px 10px;
+        }
+        .collab-logo-box {
+            min-width: auto;
+        }
+        .collab-logo-box img, .collab-logo-box svg {
+            height: 28px !important;
+            width: auto !important;
+        }
+        .collab-title {
+            font-size: 0.95rem;
+        }
+        .collab-subtitle {
+            font-size: 0.74rem;
+        }
+        .collab-meta {
+            font-size: 0.68rem;
         }
     }
     </style>

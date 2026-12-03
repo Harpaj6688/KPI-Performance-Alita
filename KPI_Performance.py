@@ -2,6 +2,7 @@ import base64
 import gc
 import glob
 import html
+import io
 import math
 import os
 import pandas as pd
@@ -40,7 +41,15 @@ components.html(
 st.markdown(
     """
     <style>
-    .block-container { padding: 2.75rem 1.1rem 0.75rem 1.1rem; max-width: 100%; }
+    /* Sembunyikan sidebar sepenuhnya karena filter sudah dipindah ke atas */
+    [data-testid="stSidebar"], [data-testid="collapsedControl"] {
+        display: none !important;
+    }
+    /* Hilangkan ikon panah bawaan pada delta st.metric */
+    [data-testid="stMetricDelta"] svg {
+        display: none !important;
+    }
+    .block-container { padding: 2.2rem 1.1rem 0.75rem 1.1rem; max-width: 100%; }
     div[data-testid="stTabs"] button[role="tab"] { padding: 6px 0; font-weight: 600; font-size: 0.86rem; }
     div[data-testid="stMetric"], div[data-testid="metric-container"] {
         background-color: #F8FAFC; border: 1px solid #CBD5E1; padding: 7px 9px;
@@ -146,6 +155,8 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+
 # ---------------------------------------------------------
 # 2. CACHED LOGOS, BANNER & CAPTURE REPORT
 # ---------------------------------------------------------
@@ -283,7 +294,6 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
 
 def build_sun_sat_week_cols(dt_series: pd.Series):
     """Low-memory Sunday–Saturday week builder without storing Period objects."""
-    # Sunday start: weekday() is Mon=0..Sun=6 -> (weekday + 1) % 7 days back
     offset = (dt_series.dt.weekday + 1) % 7
     w_start = (dt_series - pd.to_timedelta(offset, unit="D")).dt.floor("D")
     w_end = w_start + pd.Timedelta(days=6)
@@ -630,7 +640,6 @@ def precompute_rf_geometry_map(eng_df: pd.DataFrame) -> dict[str, dict]:
     return rf_map
 
 
-
 # ---------------------------------------------------------
 # 4B. REGIONAL VISIT EOS LOADER & AUTO POST-MONITORING ENRICHER
 # ---------------------------------------------------------
@@ -666,7 +675,6 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
     if df.empty:
         return df
 
-    # Keep only valid 23 columns A-W if hidden helper cols Y-AA exist
     keep_cols = [c for c in df.columns if not str(c).startswith("Helper_") and not str(c).startswith("Unnamed:")]
     df = df[keep_cols].copy()
 
@@ -685,7 +693,6 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
     df["Weekly_Avail_Avg"] = pd.to_numeric(df["Weekly_Avail_Avg"], errors="coerce")
     df["Post_Mon_Avg"] = pd.to_numeric(df["Post_Mon_Avg"], errors="coerce")
 
-    # Auto-enrich Post_Mon_Avg (Senin-Rabu = Week_End + 1 to +3 days) from loaded KPI daily data
     kpi_df = load_all_kpi_data_cached(kpi_sig, version) if kpi_sig else pd.DataFrame()
     if not kpi_df.empty and df["Week_End_Dt"].notna().any():
         k_sub = kpi_df[["Site ID", "Date_Parsed", "Availability Num", "Availability Denum", "Availability (%)"]].copy()
@@ -695,7 +702,6 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
             k_sub.groupby(["Site_ID_Key", "Date_Dt"], as_index=False, observed=True)
             .agg(num=("Availability Num", "sum"), den=("Availability Denum", "sum"), av=("Availability (%)", "mean"))
         )
-        # Filter only site IDs present in EOS log for fast lookup
         target_sids = set(df["Site_ID_Key"].unique())
         daily_site = daily_site[daily_site["Site_ID_Key"].isin(target_sids)]
         site_groups = {sid: grp for sid, grp in daily_site.groupby("Site_ID_Key")}
@@ -719,12 +725,10 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
                 computed_post.append(round(float(win["av"].mean()), 2))
 
         s_comp = pd.Series(computed_post, index=df.index)
-        # Preserve manually entered Post_Mon_Avg if present, fill blanks automatically from KPI data
         df["Post_Mon_Avg"] = df["Post_Mon_Avg"].combine_first(s_comp)
 
     df["Avail_Delta_3D"] = (df["Post_Mon_Avg"] - df["Weekly_Avail_Avg"]).round(2)
 
-    # Deduplicate Actual Visit Events (Site_ID + Actual_Visit_Dt)
     df["Is_Need_Visit"] = df["Status_Visit"].str.lower() != "no need visit"
     df["Is_Plan_Visit"] = df["Plan_Visit_Dt"].notna()
     df["Is_Unique_Visit"] = df["Actual_Visit_Dt"].notna() & (~df.duplicated(subset=["Site_ID_Key", "Actual_Visit_Dt"], keep="first"))
@@ -739,7 +743,7 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
 
 
 # ---------------------------------------------------------
-# 5. LOAD DATASETS & SIDEBAR FILTERS
+# 5. LOAD DATASETS & TOP FILTER BAR (PINDAHAN DARI SIDEBAR)
 # ---------------------------------------------------------
 kpi_files = sorted(glob.glob(os.path.join(DATA_FOLDER, "*.csv")))
 ta_files = discover_ta_files()
@@ -761,37 +765,45 @@ if raw_df.empty:
 
 HAS_TRUE_AVG_CQI = bool(raw_df["Raw_Avg_CQI"].notna().any())
 
-st.sidebar.header("🎛️ Filter Operasional")
-years = sorted(raw_df["Year"].dropna().unique().astype(int).tolist())
-selected_years = st.sidebar.multiselect("Tahun", years, default=years)
+with st.expander("🎛️ Filter Operasional Global", expanded=True):
+    tf1, tf2, tf3, tf4, tf5, tf6, tf7 = st.columns([0.85, 1.35, 1.35, 1.15, 1.0, 1.0, 1.0])
 
-df_year = raw_df[raw_df["Year"].isin(selected_years)]
-all_month_labels = (
-    df_year[["Month_Sort", "Month_Label"]]
-    .dropna()
-    .drop_duplicates()
-    .sort_values("Month_Sort")["Month_Label"]
-    .astype(str)
-    .tolist()
-)
-selected_months = st.sidebar.multiselect("Bulan", all_month_labels, default=all_month_labels)
+    years = sorted(raw_df["Year"].dropna().unique().astype(int).tolist())
+    with tf1:
+        selected_years = st.multiselect("Tahun", years, default=years, key="top_filter_tahun")
 
-provinces = sorted(df_year["Provinsi"].dropna().astype(str).unique().tolist())
-selected_provs = st.sidebar.multiselect("Provinsi", provinces, default=provinces)
+    df_year = raw_df[raw_df["Year"].isin(selected_years)]
+    all_month_labels = (
+        df_year[["Month_Sort", "Month_Label"]]
+        .dropna()
+        .drop_duplicates()
+        .sort_values("Month_Sort")["Month_Label"]
+        .astype(str)
+        .tolist()
+    )
+    with tf2:
+        selected_months = st.multiselect("Bulan", all_month_labels, default=all_month_labels, key="top_filter_bulan")
 
-avail_kabs = sorted(
-    df_year[df_year["Provinsi"].astype(str).isin(selected_provs)]["Kab/Kota"].dropna().astype(str).unique().tolist()
-)
-selected_kabs = st.sidebar.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[])
+    provinces = sorted(df_year["Provinsi"].dropna().astype(str).unique().tolist())
+    with tf3:
+        selected_provs = st.multiselect("Provinsi", provinces, default=provinces, key="top_filter_provinsi")
 
-statuses = sorted(df_year["Status"].dropna().astype(str).unique().tolist())
-selected_status = st.sidebar.multiselect("Status BAPL", statuses, default=statuses)
+    avail_kabs = sorted(
+        df_year[df_year["Provinsi"].astype(str).isin(selected_provs)]["Kab/Kota"].dropna().astype(str).unique().tolist()
+    )
+    with tf4:
+        selected_kabs = st.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[], key="top_filter_kab")
 
-kahar_list = sorted(df_year["Status Kahar"].dropna().astype(str).unique().tolist())
-selected_kahar = st.sidebar.multiselect("Status Kahar", kahar_list, default=kahar_list)
+    statuses = sorted(df_year["Status"].dropna().astype(str).unique().tolist())
+    with tf5:
+        selected_status = st.multiselect("Status BAPL", statuses, default=statuses, key="top_filter_bapl")
 
-st.sidebar.divider()
-sla_threshold = st.sidebar.slider("Baseline / Target SLA (%)", 90.0, 99.5, 95.0, 0.5)
+    kahar_list = sorted(df_year["Status Kahar"].dropna().astype(str).unique().tolist())
+    with tf6:
+        selected_kahar = st.multiselect("Status Kahar", kahar_list, default=kahar_list, key="top_filter_kahar")
+
+    with tf7:
+        sla_threshold = st.slider("Baseline SLA (%)", 90.0, 99.5, 95.0, 0.5, key="top_filter_sla")
 
 mask_global = (
     df_year["Month_Label"].astype(str).isin(selected_months)
@@ -1503,62 +1515,6 @@ with tab_site:
 
     st.markdown("")
 
-    st.markdown(
-    """
-    <style>
-    /* 1. Blokir tampilan jika HP dalam posisi Portrait */
-    #portrait-lock-overlay {
-        display: none;
-    }
-    @media screen and (max-width: 950px) and (orientation: portrait) {
-        #portrait-lock-overlay {
-            display: flex !important;
-            position: fixed;
-            inset: 0;
-            z-index: 999999;
-            background: #0F172A;
-            color: #FFFFFF;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            text-align: center;
-            padding: 24px;
-        }
-        [data-testid="stAppViewContainer"] {
-            overflow: hidden !important;
-            height: 100vh !important;
-        }
-    }
-
-    /* 2. Paksa layout tetap Desktop Grid saat dibuka di HP Landscape */
-    @media screen and (max-width: 1180px) and (orientation: landscape) {
-        html, body, [data-testid="stAppViewContainer"] {
-            overflow-x: auto !important;
-        }
-        .block-container {
-            min-width: 1240px !important;
-            width: 1240px !important;
-            padding: 1.5rem 1rem 0.75rem 1rem !important;
-        }
-        div[data-testid="stHorizontalBlock"] {
-            flex-wrap: nowrap !important;
-        }
-    }
-    </style>
-
-    <div id="portrait-lock-overlay">
-        <div style="font-size: 3rem; margin-bottom: 12px;">📱🔄</div>
-        <div style="font-size: 1.15rem; font-weight: 800; margin-bottom: 6px;">
-            Mode Portrait Tidak Didukung
-        </div>
-        <div style="font-size: 0.88rem; color: #CBD5E1; max-width: 300px; line-height: 1.45;">
-            Putar HP Anda ke posisi <b>Landscape (Miring)</b> untuk menampilkan Dashboard KPI versi Desktop.
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
     if date_granularity == "Day":
         t_sort = site_df["Date_Parsed"].dt.floor("D")
         t_label = site_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
@@ -2255,11 +2211,15 @@ with tab_visit:
             v_need_df = v_base
             v_act_df = v_base[v_base["Is_Unique_Visit"]]
 
+        # Poin 1: Plan dan Need Visit disamakan
         tot_need = int(v_need_df["Is_Need_Visit"].sum())
-        tot_plan = int(v_need_df["Is_Plan_Visit"].sum())
+        tot_plan = tot_need
         tot_actual = int(len(v_act_df))
         gap_need_act = tot_need - tot_actual
         pct_realisasi = (tot_actual / tot_need * 100.0) if tot_need > 0 else 0.0
+
+        # Poin 2: Threshold < 75% merah ('inverse'), >= 75% hijau ('normal')
+        onsite_delta_color = "normal" if pct_realisasi >= 75.0 else "inverse"
 
         # Monthly & Weekly Scorecard values
         ref_month = sel_v_month if sel_v_month != "ALL" else (all_months[0] if all_months else "")
@@ -2276,8 +2236,6 @@ with tab_visit:
         vis_sla_upper = v_act_df["SLA_Status"].str.upper()
         cnt_resolve = int(vis_sla_upper.isin(["RESOLVE", "CLOSED"]).sum())
         cnt_ny_resolve = int((vis_sla_upper == "NY RESOLVE").sum())
-        pct_res = (cnt_resolve / tot_actual * 100.0) if tot_actual > 0 else 0.0
-        pct_ny = (cnt_ny_resolve / tot_actual * 100.0) if tot_actual > 0 else 0.0
 
         st.markdown('<div id="visit-capture-start"></div>', unsafe_allow_html=True)
 
@@ -2294,24 +2252,24 @@ with tab_visit:
             unsafe_allow_html=True,
         )
 
-        # 7-CARD EXECUTIVE SCOREBOARD
+        # 7-CARD EXECUTIVE SCOREBOARD (SESUAI POIN 1 - 4)
         sc1, sc2, sc3, sc4, sc5, sc6, sc7 = st.columns(7)
         with sc1:
             st.metric("📋 Total Need Visit", f"{tot_need:,}", f"Plan: {tot_plan:,} logs", delta_color="off")
         with sc2:
-            st.metric("🚐 Actual On-Site", f"{tot_actual:,}", f"{pct_realisasi:.1f}% dari Need")
+            st.metric("🚐 Actual On-Site", f"{tot_actual:,}", f"{pct_realisasi:.1f}% dari Need", delta_color=onsite_delta_color)
         with sc3:
             st.metric("⚠️ GAP Need vs Actual", f"{gap_need_act:,}", "Belum ter-visit", delta_color="inverse")
         with sc4:
-            st.metric("📆 Actual Visit Monthly", f"{act_monthly_cnt:,}", f"Bulan: {ref_month or '-'}", delta_color="off")
+            st.metric("📆 Actual Visit Monthly", f"{act_monthly_cnt:,}", delta=None)
         with sc5:
-            st.metric("🗓️ Actual Visit Weekly", f"{act_weekly_cnt:,}", f"Week: {ref_week or '-'}", delta_color="off")
+            st.metric("🗓️ Actual Visit Weekly", f"{act_weekly_cnt:,}", delta=None)
         with sc6:
-            st.metric("✅ Resolve (Visited)", f"{cnt_resolve:,}", f"{pct_res:.1f}% dari Visited")
+            st.metric("✅ Resolve (Visited)", f"{cnt_resolve:,} site", delta=None)
         with sc7:
-            st.metric("⏳ NY Resolve (Visited)", f"{cnt_ny_resolve:,}", f"{pct_ny:.1f}% dari Visited", delta_color="inverse")
+            st.metric("⏳ NY Resolve (Visited)", f"{cnt_ny_resolve:,} site", delta=None)
 
-        # ROW 1: MONTHLY TREND (PLAN VS ACTUAL) + PROVINSI & PROBLEM BREAKDOWN
+        # ROW 1: MONTHLY TREND (PLAN VS ACTUAL) + PROVINSI & PROBLEM BREAKDOWN (POIN 5 SERAGAM)
         r1_left, r1_mid, r1_right = st.columns([1.35, 1.05, 1.05])
 
         with r1_left:
@@ -2361,29 +2319,28 @@ with tab_visit:
                 for pv in prov_order:
                     sub_n = v_need_df[v_need_df["Provinsi"] == pv]
                     sub_a = v_act_df[v_act_df["Provinsi"] == pv]
-                    p_cnt = int(sub_n["Is_Plan_Visit"].sum())
+                    p_cnt = int(sub_n["Is_Need_Visit"].sum())  # Plan disamakan dengan Need Visit
                     a_cnt = int(len(sub_a))
                     pv_rows.append({
                         "Provinsi": PROV_SHORT.get(pv, pv),
-                        "Full_Prov": pv,
-                        "Need": int(sub_n["Is_Need_Visit"].sum()),
-                        "Plan": p_cnt,
-                        "Actual": a_cnt,
+                        "Total Plan": p_cnt,
+                        "Actual Visit": a_cnt,
+                        "GAP": p_cnt - a_cnt,
                         "% Achv": round((a_cnt / p_cnt * 100.0), 1) if p_cnt > 0 else 0.0,
                     })
                 df_pv_br = pd.DataFrame(pv_rows)
                 fig_vpv = go.Figure()
                 fig_vpv.add_trace(go.Bar(
-                    x=df_pv_br["Provinsi"], y=df_pv_br["Plan"],
+                    x=df_pv_br["Provinsi"], y=df_pv_br["Total Plan"],
                     name="Total Plan", marker_color="#CBD5E1",
-                    text=df_pv_br["Plan"], textposition="outside",
+                    text=df_pv_br["Total Plan"], textposition="outside",
                 ))
                 fig_vpv.add_trace(go.Bar(
-                    x=df_pv_br["Provinsi"], y=df_pv_br["Actual"],
+                    x=df_pv_br["Provinsi"], y=df_pv_br["Actual Visit"],
                     name="Actual Visit", marker_color="#0F766E",
-                    text=df_pv_br["Actual"], textposition="outside",
+                    text=df_pv_br["Actual Visit"], textposition="outside",
                 ))
-                max_pv_y = max(int(df_pv_br[["Plan", "Actual"]].max().max()), 5)
+                max_pv_y = max(int(df_pv_br[["Total Plan", "Actual Visit"]].max().max()), 5)
                 fig_vpv.update_layout(
                     barmode="group", height=255, margin=dict(l=8, r=8, t=24, b=8),
                     xaxis=dict(title="", tickfont=dict(size=9)),
@@ -2393,7 +2350,7 @@ with tab_visit:
                 )
                 st.plotly_chart(fig_vpv, use_container_width=True)
                 st.dataframe(
-                    df_pv_br[["Provinsi", "Need", "Plan", "Actual", "% Achv"]],
+                    df_pv_br[["Provinsi", "Total Plan", "Actual Visit", "GAP", "% Achv"]],
                     use_container_width=True, hide_index=True, height=175,
                 )
 
@@ -2404,28 +2361,28 @@ with tab_visit:
                 for pc in ["POWER", "VSAT", "BTS", "OTHER"]:
                     sub_n = v_need_df[v_need_df["Problem_Category"] == pc]
                     sub_a = v_act_df[v_act_df["Problem_Category"] == pc]
-                    p_cnt = int(sub_n["Is_Plan_Visit"].sum())
+                    p_cnt = int(sub_n["Is_Need_Visit"].sum())  # Plan disamakan dengan Need Visit
                     a_cnt = int(len(sub_a))
                     pc_rows.append({
                         "Category": pc,
-                        "Need": int(sub_n["Is_Need_Visit"].sum()),
-                        "Plan": p_cnt,
-                        "Actual": a_cnt,
+                        "Total Plan": p_cnt,
+                        "Actual Visit": a_cnt,
+                        "GAP": p_cnt - a_cnt,
                         "% Achv": round((a_cnt / p_cnt * 100.0), 1) if p_cnt > 0 else 0.0,
                     })
                 df_pc_br = pd.DataFrame(pc_rows)
                 fig_vpc = go.Figure()
                 fig_vpc.add_trace(go.Bar(
-                    x=df_pc_br["Category"], y=df_pc_br["Plan"],
+                    x=df_pc_br["Category"], y=df_pc_br["Total Plan"],
                     name="Total Plan", marker_color="#FCD34D",
-                    text=df_pc_br["Plan"], textposition="outside",
+                    text=df_pc_br["Total Plan"], textposition="outside",
                 ))
                 fig_vpc.add_trace(go.Bar(
-                    x=df_pc_br["Category"], y=df_pc_br["Actual"],
+                    x=df_pc_br["Category"], y=df_pc_br["Actual Visit"],
                     name="Actual Visit", marker_color="#1B3281",
-                    text=df_pc_br["Actual"], textposition="outside",
+                    text=df_pc_br["Actual Visit"], textposition="outside",
                 ))
-                max_pc_y = max(int(df_pc_br[["Plan", "Actual"]].max().max()), 5)
+                max_pc_y = max(int(df_pc_br[["Total Plan", "Actual Visit"]].max().max()), 5)
                 fig_vpc.update_layout(
                     barmode="group", height=255, margin=dict(l=8, r=8, t=24, b=8),
                     xaxis=dict(title="", tickfont=dict(size=9)),
@@ -2434,7 +2391,10 @@ with tab_visit:
                     plot_bgcolor="white",
                 )
                 st.plotly_chart(fig_vpc, use_container_width=True)
-                st.dataframe(df_pc_br, use_container_width=True, hide_index=True, height=175)
+                st.dataframe(
+                    df_pc_br[["Category", "Total Plan", "Actual Visit", "GAP", "% Achv"]],
+                    use_container_width=True, hide_index=True, height=175,
+                )
 
         # ROW 2: WORST 10 REPEAT-PROBLEM SITES + POST-VISIT AVAILABILITY IMPACT
         r2_left, r2_right = st.columns([1.25, 1.15])
@@ -2581,7 +2541,6 @@ with tab_visit:
                     key="dl_visit_csv",
                 )
             with dl_v2:
-                import io
                 buf_xlsx = io.BytesIO()
                 with pd.ExcelWriter(buf_xlsx, engine="openpyxl") as writer:
                     visit_df[avail_disp].to_excel(writer, sheet_name="EOS_Master_Log_Enriched", index=False)

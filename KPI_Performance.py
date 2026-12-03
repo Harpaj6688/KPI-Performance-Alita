@@ -10,8 +10,9 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
+
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & FULL-FIT AUTO-SCALE (NO SIDEBAR, NO CLIP)
+# 1. PAGE CONFIG & FULL-FIT GPU SCALE (PRESISI CHART & MAP)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="MSS PT. Alita Praya Mitra | SLA & KPI Monitor",
@@ -24,42 +25,61 @@ components.html(
     """
     <script>
     (function() {
+        let lastScale = 1;
         function applyMobileFitScale() {
             try {
                 const win = window.parent;
                 const doc = win.document;
                 const vw = doc.documentElement.clientWidth || win.innerWidth;
                 const targetW = 1280;
-                const containers = doc.querySelectorAll('[data-testid="stMainBlockContainer"], .block-container');
+                const container = doc.querySelector('[data-testid="stMainBlockContainer"]') || doc.querySelector('.block-container');
+                if (!container) return;
 
                 if (vw > 0 && vw < targetW) {
                     const scale = Math.max(0.28, (vw - 4) / targetW);
-                    containers.forEach(el => {
-                        el.style.width = targetW + 'px';
-                        el.style.minWidth = targetW + 'px';
-                        el.style.maxWidth = targetW + 'px';
-                        el.style.zoom = scale.toFixed(4);
-                        el.style.margin = '0 auto';
-                    });
+                    container.style.width = targetW + 'px';
+                    container.style.minWidth = targetW + 'px';
+                    container.style.maxWidth = targetW + 'px';
+                    container.style.zoom = '1';
+                    container.style.transformOrigin = 'top left';
+                    container.style.transform = 'scale(' + scale.toFixed(4) + ')';
+                    container.style.margin = '0';
+
+                    // Sesuaikan tinggi wrapper luar agar tidak ada ruang kosong di bawah halaman
+                    const rawH = container.scrollHeight;
+                    if (container.parentElement && rawH > 0) {
+                        container.parentElement.style.height = Math.ceil(rawH * scale + 24) + 'px';
+                        container.parentElement.style.overflow = 'hidden';
+                    }
+
+                    if (Math.abs(scale - lastScale) > 0.01) {
+                        lastScale = scale;
+                        win.dispatchEvent(new Event('resize'));
+                    }
                 } else {
-                    containers.forEach(el => {
-                        el.style.width = '';
-                        el.style.minWidth = '';
-                        el.style.maxWidth = '100%';
-                        el.style.zoom = '1';
-                    });
+                    container.style.width = '';
+                    container.style.minWidth = '';
+                    container.style.maxWidth = '100%';
+                    container.style.zoom = '1';
+                    container.style.transform = '';
+                    container.style.transformOrigin = '';
+                    if (container.parentElement) {
+                        container.parentElement.style.height = '';
+                        container.parentElement.style.overflow = '';
+                    }
+                    lastScale = 1;
                 }
             } catch (e) {}
         }
 
         applyMobileFitScale();
-        setTimeout(applyMobileFitScale, 250);
-        setTimeout(applyMobileFitScale, 900);
+        setTimeout(applyMobileFitScale, 300);
+        setTimeout(applyMobileFitScale, 1000);
         window.parent.addEventListener('resize', applyMobileFitScale);
-        window.parent.addEventListener('orientationchange', () => setTimeout(applyMobileFitScale, 200));
+        window.parent.addEventListener('orientationchange', () => setTimeout(applyMobileFitScale, 250));
 
         try {
-            const obs = new MutationObserver(applyMobileFitScale);
+            const obs = new MutationObserver(() => requestAnimationFrame(applyMobileFitScale));
             obs.observe(window.parent.document.body, { childList: true, subtree: true });
         } catch (e) {}
     })();
@@ -149,7 +169,6 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-
 
 # ---------------------------------------------------------
 # 2. CACHED LOGOS, BANNER & CAPTURE REPORT

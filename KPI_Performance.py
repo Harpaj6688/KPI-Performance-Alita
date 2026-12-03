@@ -11,7 +11,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & COMPACT STYLING
+# 1. PAGE CONFIG & COMPACT STYLING (DESKTOP + LANDSCAPE LOCK)
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="MSS PT. Alita Praya Mitra | SLA & KPI Monitor",
@@ -146,6 +146,8 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+
 # ---------------------------------------------------------
 # 2. CACHED LOGOS, BANNER & CAPTURE REPORT
 # ---------------------------------------------------------
@@ -283,7 +285,6 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
 
 def build_sun_sat_week_cols(dt_series: pd.Series):
     """Low-memory Sunday–Saturday week builder without storing Period objects."""
-    # Sunday start: weekday() is Mon=0..Sun=6 -> (weekday + 1) % 7 days back
     offset = (dt_series.dt.weekday + 1) % 7
     w_start = (dt_series - pd.to_timedelta(offset, unit="D")).dt.floor("D")
     w_end = w_start + pd.Timedelta(days=6)
@@ -1091,10 +1092,8 @@ with tab_prov:
 
     daily_scope_df = filtered_df[(filtered_df["Date_Parsed"].dt.date >= t_start) & (filtered_df["Date_Parsed"].dt.date <= t_end)]
 
-    ('<div id="report-capture-start"></div>', unsafe_allow_html=True)
-
-    
-    st.markdown(('<div id="report-capture-start"></div>', unsafe_allow_html=True)
+    st.markdown('<div id="report-capture-start"></div>', unsafe_allow_html=True)
+    st.markdown(
         render_collab_banner(
             "DASHBOARD MONITORING SLA & KPI NETWORK — PAKET 6",
             f"Periode Laporan: <b>{html.escape(focus_badge_label)}</b> &nbsp;|&nbsp; Total Site Aktif: <b>{focus_df['Site ID'].nunique()} Site</b>",
@@ -1395,62 +1394,6 @@ with tab_site:
         kw.metric(kl, kv)
 
     st.markdown("")
-
-    st.markdown(
-    """
-    <style>
-    /* 1. Blokir tampilan jika HP dalam posisi Portrait */
-    #portrait-lock-overlay {
-        display: none;
-    }
-    @media screen and (max-width: 950px) and (orientation: portrait) {
-        #portrait-lock-overlay {
-            display: flex !important;
-            position: fixed;
-            inset: 0;
-            z-index: 999999;
-            background: #0F172A;
-            color: #FFFFFF;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            text-align: center;
-            padding: 24px;
-        }
-        [data-testid="stAppViewContainer"] {
-            overflow: hidden !important;
-            height: 100vh !important;
-        }
-    }
-
-    /* 2. Paksa layout tetap Desktop Grid saat dibuka di HP Landscape */
-    @media screen and (max-width: 1180px) and (orientation: landscape) {
-        html, body, [data-testid="stAppViewContainer"] {
-            overflow-x: auto !important;
-        }
-        .block-container {
-            min-width: 1240px !important;
-            width: 1240px !important;
-            padding: 1.5rem 1rem 0.75rem 1rem !important;
-        }
-        div[data-testid="stHorizontalBlock"] {
-            flex-wrap: nowrap !important;
-        }
-    }
-    </style>
-
-    <div id="portrait-lock-overlay">
-        <div style="font-size: 3rem; margin-bottom: 12px;">📱🔄</div>
-        <div style="font-size: 1.15rem; font-weight: 800; margin-bottom: 6px;">
-            Mode Portrait Tidak Didukung
-        </div>
-        <div style="font-size: 0.88rem; color: #CBD5E1; max-width: 300px; line-height: 1.45;">
-            Putar HP Anda ke posisi <b>Landscape (Miring)</b> untuk menampilkan Dashboard KPI versi Desktop.
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 
     if date_granularity == "Day":
         t_sort = site_df["Date_Parsed"].dt.floor("D")

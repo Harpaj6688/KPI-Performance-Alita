@@ -364,7 +364,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. FAST C-ENGINE MEMORY-OPTIMIZED DATA LOADERS
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v29_lite"
+CACHE_VERSION = "v30_auto_recovery"
 
 NEEDED_KPI_COLS = {
     "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -718,10 +718,15 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
     daily_seq_list = []
     auto_status_list = []
     auto_action_list = []
+    recovery_type_list = []
 
     for _, r in df.iterrows():
         sid = r["Site_ID_Key"]
-        ref_dt = r["Actual_Visit_Dt"] if pd.notna(r["Actual_Visit_Dt"]) else r["Week_End_Dt"]
+        is_visited = pd.notna(r["Actual_Visit_Dt"])
+        ref_dt = (
+            r["Actual_Visit_Dt"] if is_visited
+            else (r["Week_End_Dt"] if pd.notna(r["Week_End_Dt"]) else r["Plan_Visit_Dt"])
+        )
 
         if pd.isna(ref_dt) or sid not in site_groups:
             computed_post.append(float("nan"))
@@ -730,12 +735,15 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
             if raw_sla in ("RESOLVE", "RESOLVED", "CLOSED"):
                 auto_status_list.append("Resolved")
                 auto_action_list.append("Normal (SLA > 95%)")
+                recovery_type_list.append("Visited — Resolved" if is_visited else "Auto Recovery (No Visit)")
             elif raw_sla == "NY RESOLVE":
                 auto_status_list.append("NY Resolved")
                 auto_action_list.append("Follow-up Corrective Action")
+                recovery_type_list.append("Visited — NY Resolved" if is_visited else "NY Visit (True Gap)")
             else:
                 auto_status_list.append("No KPI Data")
                 auto_action_list.append("Cek ketersediaan raw data KPI")
+                recovery_type_list.append("Visited — No KPI Data" if is_visited else "NY Visit (True Gap)")
             continue
 
         s_grp = site_groups[sid]
@@ -748,6 +756,7 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
             daily_seq_list.append("-")
             auto_status_list.append("No KPI Data")
             auto_action_list.append("Data harian D+1..D+3 belum tersedia")
+            recovery_type_list.append("Visited — No KPI Data" if is_visited else "NY Visit (True Gap)")
             continue
 
         if win["den"].sum() > 0:
@@ -762,29 +771,52 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
 
         above_cnt = sum(1 for v in vals if v > 95.0)
         below_cnt = sum(1 for v in vals if v <= 95.0)
+        pre_av = float(r["Weekly_Avail_Avg"]) if pd.notna(r["Weekly_Avail_Avg"]) else float("nan")
+        is_recovered_up = (avg_3d > 95.0) or (pd.notna(pre_av) and (avg_3d - pre_av) >= 5.0 and avg_3d >= 90.0)
 
-        if below_cnt == 0 and above_cnt > 0:
-            auto_status_list.append("Resolved")
-            auto_action_list.append("Closed — Stabil > 95% selama 3D")
-        elif above_cnt == 0:
-            auto_status_list.append("NY Resolved")
-            auto_action_list.append("Escalate / Re-Visit — Availability masih < 95%")
+        if not is_visited:
+            if is_recovered_up:
+                auto_status_list.append("Auto Recovery")
+                auto_action_list.append("Pulih sendiri (tanpa visit) — verifikasi stabilitas & tutup tiket")
+                recovery_type_list.append("Auto Recovery (No Visit)")
+            else:
+                auto_status_list.append("NY Visit")
+                auto_action_list.append("Prioritas dispatch visit — belum ter-visit & avail < 95%")
+                recovery_type_list.append("NY Visit (True Gap)")
         else:
-            auto_status_list.append("Monitoring")
-            auto_action_list.append("Butuh monitoring tambahan 3 Days (D+4 s/d D+6)")
+            if below_cnt == 0 and above_cnt > 0:
+                auto_status_list.append("Resolved")
+                auto_action_list.append("Closed — Stabil > 95% selama 3D pasca-visit")
+                recovery_type_list.append("Visited — Resolved")
+            elif above_cnt == 0:
+                auto_status_list.append("NY Resolved")
+                auto_action_list.append("Escalate / Re-Visit — Availability masih < 95%")
+                recovery_type_list.append("Visited — NY Resolved")
+            else:
+                auto_status_list.append("Monitoring")
+                auto_action_list.append("Butuh monitoring tambahan 3 Days (D+4 s/d D+6)")
+                recovery_type_list.append("Visited — Monitoring")
 
     s_comp = pd.Series(computed_post, index=df.index)
     df["Post_Mon_Avg"] = s_comp.combine_first(df["Post_Mon_Avg"])
     df["Post_3D_Daily_Seq"] = daily_seq_list
     df["Auto_3D_Status"] = auto_status_list
     df["Auto_3D_Action"] = auto_action_list
+    df["Recovery_Type"] = recovery_type_list
     df["Avail_Delta_3D"] = (df["Post_Mon_Avg"] - df["Weekly_Avail_Avg"]).round(2)
 
     df["Is_Need_Visit"] = df["Status_Visit"].str.lower() != "no need visit"
     df["Is_Plan_Visit"] = df["Plan_Visit_Dt"].notna()
     df["Is_Unique_Visit"] = df["Actual_Visit_Dt"].notna() & (~df.duplicated(subset=["Site_ID_Key", "Actual_Visit_Dt"], keep="first"))
+    df["Is_Auto_Recovery"] = df["Is_Need_Visit"] & (~df["Actual_Visit_Dt"].notna()) & (df["Auto_3D_Status"] == "Auto Recovery")
+    df["Is_True_NY_Visit"] = df["Is_Need_Visit"] & (~df["Actual_Visit_Dt"].notna()) & (~df["Is_Auto_Recovery"])
+
     df["Visit_Record_Status"] = df.apply(
-        lambda r: "No Visit Yet" if pd.isna(r["Actual_Visit_Dt"]) else ("Actual Visit Event" if r["Is_Unique_Visit"] else "Duplicate Carryover Log"),
+        lambda r: (
+            "Auto Recovery (No Visit)" if r["Is_Auto_Recovery"]
+            else ("NY Visit (Gap)" if pd.isna(r["Actual_Visit_Dt"])
+            else ("Actual Visit Event" if r["Is_Unique_Visit"] else "Duplicate Carryover Log"))
+        ),
         axis=1,
     )
     df["Plan_Month"] = df["Plan_Visit_Dt"].dt.strftime("%Y-%m").fillna("")
@@ -1071,7 +1103,7 @@ def diagnose_site_rca(row) -> pd.Series:
     elif av < 98.0:
         acc_rca, acc_action = f"Cell Availability Flap / Node Reset ({weakest_acc_comp} Drop)", "Cek alarm power/solar & log reboot eNodeB saat jam drop"
     else:
-        acc_rca = f"RRC / Radio Setup Failure ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
+        acc_rca, acc_action = f"RRC / Radio Setup Failure ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
         acc_action = "Prioritas: Evaluasi RET down-tilt (cegah sporadic distant UE capture) & audit timer T300/T302 / trace cause code FiberHome"
 
     if pd.isna(ret) or av <= 0:
@@ -2262,31 +2294,35 @@ with tab_visit:
             v_need_df = v_base
             v_act_df = v_base[v_base["Is_Unique_Visit"]]
 
-        # Plan dan Need Visit disamakan
-        tot_need = int(v_need_df["Is_Need_Visit"].sum())
+        v_need_only = v_need_df[v_need_df["Is_Need_Visit"]]
+        v_auto_rec_df = v_need_only[v_need_only["Is_Auto_Recovery"]]
+        v_true_ny_visit_df = v_need_only[v_need_only["Is_True_NY_Visit"]]
+
+        tot_need = int(len(v_need_only))
         tot_plan = tot_need
         tot_actual = int(len(v_act_df))
+        tot_auto_rec = int(len(v_auto_rec_df))
+        tot_true_ny_visit = int(len(v_true_ny_visit_df))
         gap_need_act = tot_need - tot_actual
         pct_realisasi = (tot_actual / tot_need * 100.0) if tot_need > 0 else 0.0
 
-        # Threshold < 75% merah ('inverse'), >= 75% hijau ('normal')
         onsite_delta_color = "normal" if pct_realisasi >= 75.0 else "inverse"
 
-        # Monthly & Weekly Scorecard values
         ref_month = sel_v_month if sel_v_month != "ALL" else (all_months[0] if all_months else "")
-        act_monthly_cnt = int(
-            (v_base["Is_Unique_Visit"] & (v_base["Actual_Month"] == ref_month)).sum()
-        ) if ref_month else 0
+        v_act_monthly_df = v_base[v_base["Is_Unique_Visit"] & (v_base["Actual_Month"] == ref_month)] if ref_month else v_act_df.iloc[0:0]
+        act_monthly_cnt = int(len(v_act_monthly_df))
 
         ref_week = sel_v_week if sel_v_week != "ALL" else (all_weeks[0] if all_weeks else "")
-        act_weekly_cnt = int(
-            (v_base["Is_Unique_Visit"] & (v_base["Report_Week"] == ref_week)).sum()
-        ) if ref_week else 0
+        v_act_weekly_df = v_base[v_base["Is_Unique_Visit"] & (v_base["Report_Week"] == ref_week)] if ref_week else v_act_df.iloc[0:0]
+        act_weekly_cnt = int(len(v_act_weekly_df))
 
-        # Status Resolved / NY Resolved / Monitoring dikalkulasi otomatis dari 3D Daily KPI Raw Data
-        cnt_resolve = int((v_act_df["Auto_3D_Status"] == "Resolved").sum())
-        cnt_ny_resolve = int((v_act_df["Auto_3D_Status"] == "NY Resolved").sum())
-        cnt_monitoring = int((v_act_df["Auto_3D_Status"] == "Monitoring").sum())
+        v_res_df = v_act_df[v_act_df["Auto_3D_Status"] == "Resolved"]
+        v_ny_res_df = v_act_df[v_act_df["Auto_3D_Status"] == "NY Resolved"]
+        v_mon_df = v_act_df[v_act_df["Auto_3D_Status"] == "Monitoring"]
+
+        cnt_resolve = int(len(v_res_df))
+        cnt_ny_resolve = int(len(v_ny_res_df))
+        cnt_monitoring = int(len(v_mon_df))
 
         st.markdown('<div id="visit-capture-start"></div>', unsafe_allow_html=True)
 
@@ -2303,24 +2339,77 @@ with tab_visit:
             unsafe_allow_html=True,
         )
 
-        # 8-CARD EXECUTIVE SCOREBOARD (TINGGI SERAGAM 96PX + RESOLVED/NY RESOLVED/MONITORING OTOMATIS DARI RAW KPI)
+        # 8-CARD EXECUTIVE SCOREBOARD (TINGGI SERAGAM 96PX + BREAKDOWN AUTO RECOVERY & NY VISIT)
         sc1, sc2, sc3, sc4, sc5, sc6, sc7, sc8 = st.columns(8)
         with sc1:
             st.metric("📋 Total Need Visit", f"{tot_need:,}", f"Plan: {tot_plan:,} logs", delta_color="off")
         with sc2:
             st.metric("🚐 Actual On-Site", f"{tot_actual:,}", f"{pct_realisasi:.1f}% dari Need", delta_color=onsite_delta_color)
         with sc3:
-            st.metric("⚠️ GAP Need vs Actual", f"{gap_need_act:,}", "Belum ter-visit", delta_color="inverse")
+            st.metric("⚠️ GAP Need vs Actual", f"{gap_need_act:,}", f"AutoRec:{tot_auto_rec} | NYV:{tot_true_ny_visit}", delta_color="inverse")
         with sc4:
-            st.metric("📆 Actual Visit Monthly", f"{act_monthly_cnt:,}", delta=None)
+            st.metric("🔄 Auto Recovery (No Visit)", f"{tot_auto_rec:,} site", "Avail pulih sendiri", delta_color="normal")
         with sc5:
-            st.metric("🗓️ Actual Visit Weekly", f"{act_weekly_cnt:,}", delta=None)
+            st.metric("⏳ NY Visit (True Gap)", f"{tot_true_ny_visit:,} site", f"M:{act_monthly_cnt} | W:{act_weekly_cnt} visited", delta_color="inverse")
         with sc6:
             st.metric("✅ Resolved (3D >95%)", f"{cnt_resolve:,} site", delta=None)
         with sc7:
             st.metric("❌ NY Resolved (<95%)", f"{cnt_ny_resolve:,} site", delta=None)
         with sc8:
             st.metric("🔍 Monitoring (3D)", f"{cnt_monitoring:,} site", delta=None)
+
+        # SITELIST INSPECTOR & CSV EXPORT PER SCOREBOARD METRIC
+        with st.container(border=True):
+            ins_c1, ins_c2, ins_c3 = st.columns([1.6, 2.2, 0.9])
+            scoreboard_map = {
+                f"📋 Total Need Visit ({tot_need:,})": ("total_need_visit", v_need_only),
+                f"🚐 Actual On-Site ({tot_actual:,})": ("actual_onsite", v_act_df),
+                f"⚠️ GAP Need vs Actual ({gap_need_act:,})": ("gap_need_vs_actual", v_need_only[~v_need_only["Is_Unique_Visit"]]),
+                f"🔄 Auto Recovery — Tidak Ter-visit Tapi Pulih ({tot_auto_rec:,})": ("auto_recovery", v_auto_rec_df),
+                f"⏳ NY Visit — Belum Ter-visit & Belum Pulih ({tot_true_ny_visit:,})": ("ny_visit_true_gap", v_true_ny_visit_df),
+                f"📆 Actual Visit Monthly — {ref_month or '-'} ({act_monthly_cnt:,})": ("actual_visit_monthly", v_act_monthly_df),
+                f"🗓️ Actual Visit Weekly — {ref_week or '-'} ({act_weekly_cnt:,})": ("actual_visit_weekly", v_act_weekly_df),
+                f"✅ Resolved — Visited 3D >95% ({cnt_resolve:,})": ("resolved_3d", v_res_df),
+                f"❌ NY Resolved — Visited <95% ({cnt_ny_resolve:,})": ("ny_resolved_3d", v_ny_res_df),
+                f"🔍 Monitoring 3D ({cnt_monitoring:,})": ("monitoring_3d", v_mon_df),
+            }
+            with ins_c1:
+                sel_sb_key = st.selectbox(
+                    "🔎 Pilih Sitelist Scoreboard untuk Dilihat / Download:",
+                    list(scoreboard_map.keys()),
+                    index=3,
+                    key="vis_scoreboard_inspector_sel",
+                )
+            sb_slug, sb_tbl_df = scoreboard_map[sel_sb_key]
+            sb_show_cols = [
+                c for c in [
+                    "Report_Week", "Site_ID", "Site_Name", "Provinsi", "Problem_Category",
+                    "Sub_RCA", "Weekly_Avail_Avg", "Post_3D_Daily_Seq", "Post_Mon_Avg",
+                    "Plan_Visit_Date", "Actual_Visit_Date", "Recovery_Type", "Auto_3D_Status", "Auto_3D_Action",
+                ] if c in sb_tbl_df.columns
+            ]
+            with ins_c2:
+                st.markdown(
+                    f"<div style='font-size:0.78rem;padding-top:26px;color:#334155;'>"
+                    f"Menampilkan <b>{len(sb_tbl_df):,}</b> baris untuk <b>{html.escape(sel_sb_key)}</b> "
+                    f"(Contoh W48: Visited = Resolved + NY Resolved, Non-Visit = Auto Recovery + NY Visit).</div>",
+                    unsafe_allow_html=True,
+                )
+            with ins_c3:
+                st.markdown("<div style='padding-top:20px;'></div>", unsafe_allow_html=True)
+                st.download_button(
+                    f"📥 CSV ({len(sb_tbl_df)})",
+                    data=sb_tbl_df[sb_show_cols].to_csv(index=False).encode("utf-8"),
+                    file_name=f"sitelist_{sb_slug}_{v_tag}.csv",
+                    mime="text/csv",
+                    disabled=sb_tbl_df.empty,
+                    key="dl_vis_scoreboard_sitelist",
+                )
+
+            if sb_tbl_df.empty:
+                st.info("Tidak ada site pada kategori scoreboard ini untuk filter terpilih.")
+            else:
+                st.dataframe(sb_tbl_df[sb_show_cols], use_container_width=True, hide_index=True, height=210)
 
         # ROW 1: MONTHLY TREND (PLAN VS ACTUAL) + PROVINSI & PROBLEM BREAKDOWN
         r1_left, r1_mid, r1_right = st.columns([1.35, 1.05, 1.05])
@@ -2370,14 +2459,17 @@ with tab_visit:
                 prov_order = ["KALIMANTAN BARAT", "KALIMANTAN TENGAH", "KALIMANTAN TIMUR", "KALIMANTAN UTARA"]
                 pv_rows = []
                 for pv in prov_order:
-                    sub_n = v_need_df[v_need_df["Provinsi"] == pv]
+                    sub_n = v_need_only[v_need_only["Provinsi"] == pv]
                     sub_a = v_act_df[v_act_df["Provinsi"] == pv]
-                    p_cnt = int(sub_n["Is_Need_Visit"].sum())
+                    sub_ar = v_auto_rec_df[v_auto_rec_df["Provinsi"] == pv]
+                    p_cnt = int(len(sub_n))
                     a_cnt = int(len(sub_a))
+                    ar_cnt = int(len(sub_ar))
                     pv_rows.append({
                         "Provinsi": PROV_SHORT.get(pv, pv),
                         "Total Plan": p_cnt,
                         "Actual Visit": a_cnt,
+                        "Auto Rec": ar_cnt,
                         "GAP": p_cnt - a_cnt,
                         "% Achv": round((a_cnt / p_cnt * 100.0), 1) if p_cnt > 0 else 0.0,
                     })
@@ -2403,7 +2495,7 @@ with tab_visit:
                 )
                 st.plotly_chart(fig_vpv, use_container_width=True)
                 st.dataframe(
-                    df_pv_br[["Provinsi", "Total Plan", "Actual Visit", "GAP", "% Achv"]],
+                    df_pv_br[["Provinsi", "Total Plan", "Actual Visit", "Auto Rec", "GAP", "% Achv"]],
                     use_container_width=True, hide_index=True, height=175,
                 )
 
@@ -2412,14 +2504,17 @@ with tab_visit:
                 st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>⚙️ Breakdown Problem Category (Plan vs Actual)</div>", unsafe_allow_html=True)
                 pc_rows = []
                 for pc in ["POWER", "VSAT", "BTS", "OTHER"]:
-                    sub_n = v_need_df[v_need_df["Problem_Category"] == pc]
+                    sub_n = v_need_only[v_need_only["Problem_Category"] == pc]
                     sub_a = v_act_df[v_act_df["Problem_Category"] == pc]
-                    p_cnt = int(sub_n["Is_Need_Visit"].sum())
+                    sub_ar = v_auto_rec_df[v_auto_rec_df["Problem_Category"] == pc]
+                    p_cnt = int(len(sub_n))
                     a_cnt = int(len(sub_a))
+                    ar_cnt = int(len(sub_ar))
                     pc_rows.append({
                         "Category": pc,
                         "Total Plan": p_cnt,
                         "Actual Visit": a_cnt,
+                        "Auto Rec": ar_cnt,
                         "GAP": p_cnt - a_cnt,
                         "% Achv": round((a_cnt / p_cnt * 100.0), 1) if p_cnt > 0 else 0.0,
                     })
@@ -2445,7 +2540,7 @@ with tab_visit:
                 )
                 st.plotly_chart(fig_vpc, use_container_width=True)
                 st.dataframe(
-                    df_pc_br[["Category", "Total Plan", "Actual Visit", "GAP", "% Achv"]],
+                    df_pc_br[["Category", "Total Plan", "Actual Visit", "Auto Rec", "GAP", "% Achv"]],
                     use_container_width=True, hide_index=True, height=175,
                 )
 
@@ -2455,7 +2550,7 @@ with tab_visit:
         with r2_left:
             with st.container(border=True):
                 st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>🚨 Worst 10 Sites — Frekuensi Terbanyak Ter-record Need Visit</div>", unsafe_allow_html=True)
-                need_only_df = v_need_df[v_need_df["Is_Need_Visit"]].copy()
+                need_only_df = v_need_only.copy()
                 if need_only_df.empty:
                     st.info("Tidak ada data site Need Visit pada filter terpilih.")
                 else:
@@ -2466,6 +2561,7 @@ with tab_visit:
                             Need_Visit=("Site_ID_Key", "count"),
                             Plan_Visit=("Is_Plan_Visit", "sum"),
                             Actual_Visit=("Is_Unique_Visit", "sum"),
+                            Auto_Rec=("Is_Auto_Recovery", "sum"),
                             Last_Problem=("Problem_Category", "last"),
                             Last_RCA=("Sub_RCA", "last"),
                             Last_Status=("Auto_3D_Status", "last"),
@@ -2500,8 +2596,8 @@ with tab_visit:
                     )
                     st.plotly_chart(fig_w10, use_container_width=True)
                     st.dataframe(
-                        w10_df[["Rank", "Site_ID_Key", "Site_Name", "Prov", "Last_Problem", "Need_Visit", "Plan_Visit", "Actual_Visit", "Last_Status"]].rename(
-                            columns={"Site_ID_Key": "Site ID", "Site_Name": "Site Name", "Last_Problem": "Problem", "Need_Visit": "Need", "Plan_Visit": "Plan", "Actual_Visit": "Actual", "Last_Status": "3D Status"}
+                        w10_df[["Rank", "Site_ID_Key", "Site_Name", "Prov", "Last_Problem", "Need_Visit", "Actual_Visit", "Auto_Rec", "Last_Status"]].rename(
+                            columns={"Site_ID_Key": "Site ID", "Site_Name": "Site Name", "Last_Problem": "Problem", "Need_Visit": "Need", "Actual_Visit": "Actual", "Auto_Rec": "AutoRec", "Last_Status": "3D Status"}
                         ),
                         use_container_width=True, hide_index=True, height=215,
                     )
@@ -2585,13 +2681,13 @@ with tab_visit:
         st.markdown('<div id="visit-capture-end"></div>', unsafe_allow_html=True)
 
         # EXPANDER: FULL DETAIL LOG & AUTO-ENRICHED EXPORT
-        with st.expander("📋 Lihat Full Log Regional Visit EOS (Auto-Evaluated 3D Daily KPI) & Download Data"):
+        with st.expander("📋 Lihat Full Log Regional Visit EOS (Auto-Evaluated 3D Daily KPI & Auto Recovery) & Download Data"):
             disp_cols = [
                 "Report_Week", "Week_Start", "Week_End", "Entry_Type", "Ticket_Number",
                 "Site_ID", "Site_Name", "Provinsi", "Partner", "Category", "Problem_Category",
                 "Sub_RCA", "RCA", "Weekly_Avail_Avg", "Post_3D_Daily_Seq", "Post_Mon_Avg",
                 "Avail_Delta_3D", "Plan_Visit_Date", "Actual_Visit_Date", "Status_Visit",
-                "Visit_Record_Status", "Auto_3D_Status", "Auto_3D_Action", "Remarks",
+                "Visit_Record_Status", "Recovery_Type", "Auto_3D_Status", "Auto_3D_Action", "Remarks",
             ]
             avail_disp = [c for c in disp_cols if c in v_need_df.columns]
             st.dataframe(v_need_df[avail_disp], use_container_width=True, hide_index=True)

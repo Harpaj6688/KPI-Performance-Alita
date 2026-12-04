@@ -237,26 +237,35 @@ def render_capture_button(filename_prefix: str, filename_tag: str, start_id: str
             const s=d.getElementById(startId);
             const e=d.getElementById(endId);
             const main=d.querySelector('[data-testid="stMainBlockContainer"]')||d.querySelector('.block-container')||d.body;
-            if(!s||!e)return {{container:main, elements:[], top:null, bottom:null}};
+            if(!s||!e)return {{container:main, mainContainer:main, elements:[], top:null, bottom:null}};
 
-            const sBlock=s.closest('[data-testid="stVerticalBlock"]')||s.parentElement;
-            const eBlock=e.closest('[data-testid="stVerticalBlock"]')||e.parentElement;
-            const commonParent=(sBlock&&eBlock&&sBlock.parentElement===eBlock.parentElement)?sBlock.parentElement:main;
+            const sBlock=s.closest('[data-testid="stElementContainer"],[data-testid="stVerticalBlock"],.element-container')||s.parentElement;
+            const eBlock=e.closest('[data-testid="stElementContainer"],[data-testid="stVerticalBlock"],.element-container')||e.parentElement;
 
-            const children=Array.from(commonParent.children||[]);
-            const iStart=children.indexOf(sBlock);
-            const iEnd=children.indexOf(eBlock);
-            let picked=[];
-            if(iStart>=0&&iEnd>iStart){{
-                picked=children.slice(iStart+1, iEnd);
+            let scopeParent=main;
+            if(sBlock&&eBlock){{
+                let anc=sBlock.parentElement;
+                while(anc && anc!==d.body && !anc.contains(eBlock)){{
+                    anc=anc.parentElement;
+                }}
+                if(anc)scopeParent=anc;
             }}
-            picked=picked.filter(el=>{{
-                if(!el||!el.getBoundingClientRect)return false;
-                if(el.querySelector&&el.querySelector('.no-capture-zone'))return false;
-                if(el.querySelector&&el.querySelector('iframe'))return false;
-                const r=el.getBoundingClientRect();
-                return r.height>2 && r.width>20;
-            }});
+
+            const candidates=Array.from(scopeParent.children||[]);
+            let picked=[];
+            for(const ch of candidates){{
+                if(!ch||ch===sBlock||ch===eBlock||ch.contains(s)||ch.contains(e))continue;
+                const posS=s.compareDocumentPosition(ch);
+                const posE=ch.compareDocumentPosition(e);
+                const afterStart=Boolean(posS & Node.DOCUMENT_POSITION_FOLLOWING) || s.contains(ch);
+                const beforeEnd=Boolean(posE & Node.DOCUMENT_POSITION_FOLLOWING) || ch.contains(e);
+                if(afterStart && beforeEnd){{
+                    if(ch.querySelector&&ch.querySelector('.no-capture-zone'))continue;
+                    if(ch.querySelector&&ch.querySelector('iframe'))continue;
+                    const r=ch.getBoundingClientRect();
+                    if(r.height>2 && r.width>20)picked.push(ch);
+                }}
+            }}
 
             let top=null, bottom=null;
             picked.forEach(el=>{{
@@ -264,7 +273,17 @@ def render_capture_button(filename_prefix: str, filename_tag: str, start_id: str
                 if(top===null||r.top<top)top=r.top;
                 if(bottom===null||r.bottom>bottom)bottom=r.bottom;
             }});
-            return {{container:commonParent, mainContainer:main, elements:picked, top:top, bottom:bottom}};
+
+            if(top===null||bottom===null){{
+                const sr=s.getBoundingClientRect();
+                const er=e.getBoundingClientRect();
+                if(er.bottom>sr.top){{
+                    top=sr.bottom;
+                    bottom=er.top;
+                }}
+            }}
+
+            return {{container:scopeParent, mainContainer:main, elements:picked, top:top, bottom:bottom}};
         }}
 
         function loadH2C(d){{return new Promise((res,rej)=>{{
@@ -314,7 +333,10 @@ def render_capture_button(filename_prefix: str, filename_tag: str, start_id: str
                 }});
             }}
             if(!htmlFrag){{
-                htmlFrag='<div>Area report kosong.</div>';
+                const main=info.mainContainer||d.body;
+                const fallbackClone=main.cloneNode(true);
+                fallbackClone.querySelectorAll('iframe,.no-capture-zone,[data-testid="stDownloadButton"],[data-testid="stExpander"]').forEach(x=>x.remove());
+                htmlFrag='<div class="rep-block">'+fallbackClone.innerHTML+'</div>';
             }}
             const pw=window.open('','_blank');
             const docHtml='<!DOCTYPE html><html><head><title>'+titleTxt+'</title><style>'+

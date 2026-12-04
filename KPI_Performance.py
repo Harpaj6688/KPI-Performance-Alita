@@ -772,7 +772,7 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
         above_cnt = sum(1 for v in vals if v > 95.0)
         below_cnt = sum(1 for v in vals if v <= 95.0)
         pre_av = float(r["Weekly_Avail_Avg"]) if pd.notna(r["Weekly_Avail_Avg"]) else float("nan")
-        is_recovered_up = (avg_3d > 95.0) or (pd.notna(pre_av) and (avg_3d - pre_av) >= 5.0 and avg_3d >= 90.0)
+        is_recovered_up = (avg_3d > 95.0) and (below_cnt == 0)
 
         if not is_visited:
             if is_recovered_up:

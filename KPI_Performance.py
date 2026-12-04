@@ -1110,12 +1110,12 @@ def diagnose_site_rca(row) -> pd.Series:
     elif dl_prb >= 70.0 or users >= 60:
         acc_rca, acc_action = f"Traffic & PRB Congestion ({weakest_acc_comp} Drop)", "Optimasi admission control, load balancing & cek kapasitas PRB"
     elif has_phys_overshoot or has_nbr_overlap or good_cqi < 75.0 or ul_prb >= 50.0:
-        acc_rca = f"Overshoot / Surrounding Overlap ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
+        acc_rca = f"Overshoot / Surrounding Overlap ({weakest_acc_comp} = {_fmt_pct2(weakest_acc_val, 100.0)}%)"
         acc_action = "Prioritas: Adjust RET down-tilt 1°–3° untuk batasi spillover ke surrounding site; sekunder: audit timer T300/T302 FiberHome"
     elif av < 98.0:
         acc_rca, acc_action = f"Cell Availability Flap / Node Reset ({weakest_acc_comp} Drop)", "Cek alarm power/solar & log reboot eNodeB saat jam drop"
     else:
-        acc_rca, acc_action = f"RRC / Radio Setup Failure ({weakest_acc_comp} = {weakest_acc_val:.2f}%)"
+        acc_rca, acc_action = f"RRC / Radio Setup Failure ({weakest_acc_comp} = {_fmt_pct2(weakest_acc_val, 100.0)}%)", "Prioritas: Evaluasi RET down-tilt (cegah sporadic distant UE capture) & audit timer T300/T302 / trace cause code FiberHome"
         acc_action = "Prioritas: Evaluasi RET down-tilt (cegah sporadic distant UE capture) & audit timer T300/T302 / trace cause code FiberHome"
 
     if pd.isna(ret) or av <= 0:
@@ -1132,7 +1132,7 @@ def diagnose_site_rca(row) -> pd.Series:
     elif av < 98.0 and (down_d > 0 or flap_d > 0):
         ret_rca, ret_action = "Abrupt Cell Outage / Power Reset (Session Terputus)", "Investigasi kestabilan power supply / rectifier / VSAT modem"
     else:
-        ret_rca, ret_action = f"Abnormal Radio Release (eRAB Drop {100-ret:.2f}%)", "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
+        rret_rca, ret_action = f"Abnormal Radio Release (eRAB Drop {_fmt_pct2(100 - _to_float(ret, 100.0), 0.0)}%)", "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
 
     if av == 0:
         avail_rca, avail_action = f"Full Sitedown ({down_d}/{tot_d} Hari Down Total)", "Prioritas dispatch FLM: cek power/solar, baterai & perangkat modem/RRU"

@@ -2384,8 +2384,8 @@ with tab_visit:
             st.metric("❌ NY Resolved (<95%)", f"{cnt_ny_resolve:,} site", delta=None)
         with sc7:
             st.metric("🔍 Monitoring (3D)", f"{cnt_monitoring:,} site", delta=None)
-         with sc8:
-            st.metric("🔄 Auto Recovery (No Visit)", f"{tot_auto_rec:,} site", "Avail pulih sendiri", delta_color="normal")
+        with sc8:
+            st.metric("🔄 Auto Recovery (No Visit)", f"{tot_auto_rec:,} site", "Avail >95% tanpa visit", delta_color="normal")
 
         # SITELIST INSPECTOR & CSV EXPORT PER SCOREBOARD METRIC
         with st.container(border=True):

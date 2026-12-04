@@ -229,11 +229,129 @@ def render_capture_button(filename_prefix: str, filename_tag: str, start_id: str
         body{{margin:0;padding:0;display:flex;align-items:flex-end;justify-content:flex-end;height:62px;background:transparent;font-family:sans-serif;}}
         #cap-btn{{background:linear-gradient(135deg,#1B3281,#2B4C9B);color:#FFF;border:none;border-radius:8px;padding:9px 14px;font-size:12.5px;font-weight:700;cursor:pointer;box-shadow:0 2px 5px rgba(27,50,129,.25);white-space:nowrap;}}
         #cap-btn:hover{{background:#142663;}} #cap-btn:disabled{{opacity:.7;cursor:wait;}}
-        </style></head><body><button id="cap-btn" onclick="captureReport()">📸 Capture Report</button><script>
-        (function(){{try{{const p=window.parent;if(!p.__webglBufferPatched&&p.HTMLCanvasElement){{const o=p.HTMLCanvasElement.prototype.getContext;p.HTMLCanvasElement.prototype.getContext=function(t,a){{if(t==='webgl'||t==='webgl2'||t==='experimental-webgl')a=Object.assign({{}},a||{{}},{{preserveDrawingBuffer:true}});return o.call(this,t,a);}};p.__webglBufferPatched=true;}}}}catch(e){{}}}})();
-        function loadH2C(d){{return new Promise((res,rej)=>{{if(window.parent.html2canvas)return res(window.parent.html2canvas);const ex=d.querySelector('script[data-h2c="1"]');if(ex){{ex.addEventListener('load',()=>res(window.parent.html2canvas));ex.addEventListener('error',()=>rej(new Error('Gagal memuat html2canvas (CDN terblokir/offline)')));return;}}const s=d.createElement('script');s.setAttribute('data-h2c','1');s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';s.onload=()=>{{if(window.parent.html2canvas)res(window.parent.html2canvas);else rej(new Error('html2canvas tidak tersedia di window'));}};s.onerror=()=>rej(new Error('Gagal memuat html2canvas dari CDN'));d.head.appendChild(s);}});}}
-        function fallbackNativePrintOrMsg(msg){{alert('Gagal capture otomatis: '+msg+'\n\nTips: Gunakan Ctrl+Shift+S / Print to PDF atau screenshot area report.');}}
-        async function captureReport(){{const b=document.getElementById('cap-btn'),o=b.innerHTML;b.disabled=true;b.innerHTML='⏳ Rendering...';try{{const d=window.parent.document,h2c=await loadH2C(d);if(typeof h2c!=='function')throw new Error('Fungsi html2canvas tidak ditemukan');const s=d.getElementById('{start_id}'),e=d.getElementById('{end_id}');let targetEl=d.querySelector('[data-testid="stMainBlockContainer"]')||d.querySelector('.block-container')||d.body;let rx=0,ry=0,cw=targetEl.scrollWidth||d.documentElement.scrollWidth,ch=Math.min(targetEl.scrollHeight||d.documentElement.scrollHeight,7500);if(s&&e){{const cr=targetEl.getBoundingClientRect(),sr=s.getBoundingClientRect(),er=e.getBoundingClientRect();const bTop=Math.min(sr.top,er.top),bBot=Math.max(er.bottom,sr.bottom);if(sr.width>20&&(bBot-bTop)>50){{rx=Math.max(0,sr.left-cr.left-6);ry=Math.max(0,bTop-cr.top-4);cw=Math.max(120,Math.min((targetEl.scrollWidth||cr.width)-rx,sr.width+12));ch=Math.max(180,Math.min((bBot-bTop)+12,7500));}}}}const cv=await h2c(targetEl,{{scale:1.25,useCORS:true,allowTaint:true,foreignObjectRendering:false,logging:false,backgroundColor:'#FFFFFF',x:rx,y:ry,width:cw,height:ch,scrollX:0,scrollY:0,windowWidth:Math.max(d.documentElement.scrollWidth,1280),windowHeight:Math.min((targetEl.scrollHeight||d.documentElement.scrollHeight)+200,8000),ignoreElements:el=>{{if(!el)return false;if(el.tagName==='IFRAME')return true;if(el.getAttribute&&el.getAttribute('data-testid')==='stDownloadButton')return true;if(el.querySelector&&el.querySelector('.no-capture-zone'))return true;return false;}},onclone:cd=>{{try{{['html','body','#root','[data-testid="stApp"]','[data-testid="stAppViewContainer"]','section[data-testid="stMain"]','[data-testid="stMainBlockContainer"]','.main','.block-container'].forEach(sel=>cd.querySelectorAll(sel).forEach(el=>{{el.style.overflow='visible';el.style.height='auto';el.style.maxHeight='none';}}));cd.querySelectorAll('iframe').forEach(fr=>fr.remove());}}catch(_e){{}}}}}});const a=d.createElement('a');a.download='{safe_prefix}_{safe_tag}.png';a.href=cv.toDataURL('image/png');a.click();}}catch(err){{const msg=(err&&(err.message||err.reason||String(err)))||'Unknown error';fallbackNativePrintOrMsg(msg);}}finally{{b.disabled=false;b.innerHTML=o;}}}}
+        </style></head><body><button id="cap-btn" type="button" onclick="triggerCapture()">📸 Capture Report</button><script>
+        function getParentDoc(){{try{{if(window.parent&&window.parent.document)return window.parent.document;}}catch(e){{}}return document;}}
+        function getParentWin(){{try{{if(window.parent&&window.parent.focus)return window.parent;}}catch(e){{}}return window;}}
+        function loadH2CFromLocalOrParent(d){{return new Promise((res,rej)=>{{
+            const win=getParentWin();
+            if(win.html2canvas)return res(win.html2canvas);
+            if(window.html2canvas)return res(window.html2canvas);
+            const ex=d.querySelector('script[data-h2c="1"]');
+            if(ex){{
+                if(win.html2canvas)return res(win.html2canvas);
+                ex.addEventListener('load',()=>res(win.html2canvas||window.html2canvas),{{once:true}});
+                ex.addEventListener('error',()=>rej(new Error('CDN html2canvas gagal dimuat')),{{once:true}});
+                setTimeout(()=>{{if(win.html2canvas||window.html2canvas)res(win.html2canvas||window.html2canvas);else rej(new Error('Timeout memuat html2canvas'));}},4500);
+                return;
+            }}
+            const s=d.createElement('script');
+            s.setAttribute('data-h2c','1');
+            s.async=true;
+            s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
+            s.onload=()=>{{const fn=win.html2canvas||window.html2canvas;if(fn)res(fn);else rej(new Error('html2canvas tidak terdeteksi'));}};
+            s.onerror=()=>rej(new Error('Koneksi ke CDN html2canvas diblokir'));
+            (d.head||d.body||d.documentElement).appendChild(s);
+        }});}}
+        function openCleanPrintView(d, win, startId, endId, titleTxt){{
+            const s=d.getElementById(startId), e=d.getElementById(endId);
+            let htmlFrag='';
+            if(s&&e&&s.parentNode===e.parentNode){{
+                let cur=s.nextSibling;
+                while(cur&&cur!==e){{
+                    if(cur.nodeType===1){{
+                        const clone=cur.cloneNode(true);
+                        clone.querySelectorAll('iframe,.no-capture-zone,[data-testid="stDownloadButton"]').forEach(el=>el.remove());
+                        clone.querySelectorAll('canvas').forEach(c=>{{
+                            try{{const img=d.createElement('img');img.src=c.toDataURL('image/png');img.style.maxWidth='100%';img.style.height='auto';c.parentNode.replaceChild(img,c);}}catch(_){{}}
+                        }});
+                        htmlFrag+=clone.outerHTML;
+                    }}
+                    cur=cur.nextSibling;
+                }}
+            }}
+            if(!htmlFrag){{
+                const main=d.querySelector('[data-testid="stMainBlockContainer"]')||d.querySelector('.block-container')||d.body;
+                const clone=main.cloneNode(true);
+                clone.querySelectorAll('iframe,.no-capture-zone,[data-testid="stDownloadButton"]').forEach(el=>el.remove());
+                htmlFrag=clone.innerHTML;
+            }}
+            const pw=window.open('','_blank');
+            if(!pw){{
+                win.print();
+                return;
+            }}
+            pw.document.open();
+            pw.document.write('<!DOCTYPE html><html><head><title>'+titleTxt+'</title><style>body{{font-family:Arial,sans-serif;margin:16px;background:#fff;color:#0f172a;}}img,svg{{max-width:100%;height:auto;}}@media print{{@page{{size:landscape;margin:8mm;}}}}</style></head><body>'+htmlFrag+'<script>setTimeout(function(){{window.print();}},350);<\/script></body></html>');
+            pw.document.close();
+        }}
+        async function triggerCapture(){{
+            const b=document.getElementById('cap-btn');
+            const orig=b.innerHTML;
+            b.disabled=true;
+            b.innerHTML='⏳ Memproses...';
+            try{{
+                const d=getParentDoc();
+                const win=getParentWin();
+                const h2c=await loadH2CFromLocalOrParent(d);
+                const s=d.getElementById('{start_id}');
+                const e=d.getElementById('{end_id}');
+                const container=d.querySelector('[data-testid="stMainBlockContainer"]')||d.querySelector('.block-container')||d.body;
+                let rx=0,ry=0,cw=container.scrollWidth||d.documentElement.scrollWidth,ch=Math.min(container.scrollHeight||d.documentElement.scrollHeight,7000);
+                if(s&&e){{
+                    const cr=container.getBoundingClientRect(),sr=s.getBoundingClientRect(),er=e.getBoundingClientRect();
+                    const bTop=Math.min(sr.top,er.top),bBot=Math.max(er.bottom,sr.bottom);
+                    if(sr.width>20&&(bBot-bTop)>50){{
+                        rx=Math.max(0,sr.left-cr.left-6);
+                        ry=Math.max(0,bTop-cr.top-4);
+                        cw=Math.max(120,Math.min((container.scrollWidth||cr.width)-rx,sr.width+12));
+                        ch=Math.max(180,Math.min((bBot-bTop)+12,7000));
+                    }}
+                }}
+                const cv=await h2c(container,{{
+                    scale:1.2,
+                    useCORS:true,
+                    allowTaint:true,
+                    foreignObjectRendering:false,
+                    logging:false,
+                    backgroundColor:'#FFFFFF',
+                    x:rx,y:ry,width:cw,height:ch,
+                    scrollX:0,scrollY:0,
+                    windowWidth:Math.max(d.documentElement.scrollWidth,1280),
+                    windowHeight:Math.min((container.scrollHeight||d.documentElement.scrollHeight)+200,7500),
+                    ignoreElements:el=>{{
+                        if(!el)return false;
+                        if(el.tagName==='IFRAME')return true;
+                        if(el.getAttribute&&el.getAttribute('data-testid')==='stDownloadButton')return true;
+                        if(el.querySelector&&el.querySelector('.no-capture-zone'))return true;
+                        return false;
+                    }},
+                    onclone:cd=>{{
+                        try{{
+                            ['html','body','#root','[data-testid="stApp"]','[data-testid="stAppViewContainer"]','section[data-testid="stMain"]','[data-testid="stMainBlockContainer"]','.main','.block-container'].forEach(sel=>cd.querySelectorAll(sel).forEach(el=>{{el.style.overflow='visible';el.style.height='auto';el.style.maxHeight='none';}}));
+                            cd.querySelectorAll('iframe').forEach(fr=>fr.remove());
+                        }}catch(_e){{}}
+                    }}
+                }});
+                const dataUrl=cv.toDataURL('image/png');
+                const dl=d.createElement('a');
+                dl.href=dataUrl;
+                dl.download='{safe_prefix}_{safe_tag}.png';
+                d.body.appendChild(dl);
+                dl.click();
+                setTimeout(()=>dl.remove(),1000);
+            }}catch(err){{
+                try{{
+                    const d=getParentDoc();
+                    const win=getParentWin();
+                    openCleanPrintView(d,win,'{start_id}','{end_id}','{safe_prefix}_{safe_tag}');
+                }}catch(_fallbackErr){{
+                    alert('Capture PNG terhalang browser/CDN. Gunakan Print/Save as PDF (Ctrl+P) atau screenshot layar.');
+                }}
+            }}finally{{
+                b.disabled=false;
+                b.innerHTML=orig;
+            }}
+        }}
         </script></body></html>""",
         height=64,
     )

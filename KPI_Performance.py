@@ -453,7 +453,7 @@ def render_login_gate() -> dict:
                             st.session_state["auth_user"] = user_obj
                             st.rerun()
                         else:
-                            st.error("Username atau password salah. Coba cek capslock, Number dll ya kaks .")
+                            st.error("Username atau password salah. Silakan periksa kembali.")
                 st.caption("🔒 Protected Access • Kemitraan Operasional MSS PT. Alita Praya Mitra")
 
     st.stop()
@@ -1321,6 +1321,24 @@ def _to_float(val, default: float) -> float:
         return default if math.isnan(num) or math.isinf(num) else num
     except (ValueError, TypeError):
         return default
+
+
+def _fmt_pct2(val, default: float = 100.0) -> str:
+    if val is None:
+        return f"{default:.2f}"
+    try:
+        if pd.isna(val):
+            return f"{default:.2f}"
+    except Exception:
+        pass
+    cleaned = val.replace("%", "").replace(",", ".").strip() if isinstance(val, str) else val
+    try:
+        num = float(cleaned)
+        if math.isnan(num) or math.isinf(num):
+            return f"{default:.2f}"
+        return f"{num:.2f}"
+    except (ValueError, TypeError):
+        return str(val)
 
 
 def diagnose_site_rca(row) -> pd.Series:

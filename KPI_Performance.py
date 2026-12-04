@@ -1077,6 +1077,23 @@ def _to_float(val, default: float) -> float:
         return default
 
 
+def _fmt_pct2(val, default: float = 100.0) -> str:
+    if val is None:
+        return f"{default:.2f}"
+    try:
+        if pd.isna(val):
+            return f"{default:.2f}"
+    except Exception:
+        pass
+    cleaned = val.replace("%", "").replace(",", ".").strip() if isinstance(val, str) else val
+    try:
+        num = float(cleaned)
+        if math.isnan(num) or math.isinf(num):
+            return f"{default:.2f}"
+        return f"{num:.2f}"
+    except (ValueError, TypeError):
+        return str(val)
+
 def diagnose_site_rca(row) -> pd.Series:
     rf_geo = rf_geo_map.get(str(row["Site ID"]), {"has_engpar": False})
     has_phys_overshoot = rf_geo.get("phys_overshoot", False)
@@ -1132,7 +1149,7 @@ def diagnose_site_rca(row) -> pd.Series:
     elif av < 98.0 and (down_d > 0 or flap_d > 0):
         ret_rca, ret_action = "Abrupt Cell Outage / Power Reset (Session Terputus)", "Investigasi kestabilan power supply / rectifier / VSAT modem"
     else:
-        rret_rca, ret_action = f"Abnormal Radio Release (eRAB Drop {_fmt_pct2(100 - _to_float(ret, 100.0), 0.0)}%)", "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
+        ret_rca, ret_action = f"Abnormal Radio Release (eRAB Drop {_fmt_pct2(100 - _to_float(ret, 100.0), 0.0)}%)", "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
 
     if av == 0:
         avail_rca, avail_action = f"Full Sitedown ({down_d}/{tot_d} Hari Down Total)", "Prioritas dispatch FLM: cek power/solar, baterai & perangkat modem/RRU"

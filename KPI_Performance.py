@@ -2377,30 +2377,30 @@ with tab_visit:
         with sc3:
             st.metric("⚠️ GAP Need vs Actual", f"{gap_need_act:,}", f"AutoRec:{tot_auto_rec} | NYV:{tot_true_ny_visit}", delta_color="inverse")
         with sc4:
-            st.metric("🔄 Auto Recovery (No Visit)", f"{tot_auto_rec:,} site", "Avail pulih sendiri", delta_color="normal")
-        with sc5:
             st.metric("⏳ NY Visit (True Gap)", f"{tot_true_ny_visit:,} site", f"M:{act_monthly_cnt} | W:{act_weekly_cnt} visited", delta_color="inverse")
-        with sc6:
+        with sc5:
             st.metric("✅ Resolved (3D >95%)", f"{cnt_resolve:,} site", delta=None)
-        with sc7:
+        with sc6:
             st.metric("❌ NY Resolved (<95%)", f"{cnt_ny_resolve:,} site", delta=None)
-        with sc8:
+        with sc7:
             st.metric("🔍 Monitoring (3D)", f"{cnt_monitoring:,} site", delta=None)
+         with sc8:
+            st.metric("🔄 Auto Recovery (No Visit)", f"{tot_auto_rec:,} site", "Avail pulih sendiri", delta_color="normal")
 
         # SITELIST INSPECTOR & CSV EXPORT PER SCOREBOARD METRIC
         with st.container(border=True):
             ins_c1, ins_c2, ins_c3 = st.columns([1.6, 2.2, 0.9])
             scoreboard_map = {
-                f"📋 Total Need Visit ({tot_need:,})": ("total_need_visit", v_need_only),
+                f"📋 Total Plan Visit ({tot_need:,})": ("total_plan_visit", v_need_only),
                 f"🚐 Actual On-Site ({tot_actual:,})": ("actual_onsite", v_act_df),
-                f"⚠️ GAP Need vs Actual ({gap_need_act:,})": ("gap_need_vs_actual", v_need_only[~v_need_only["Is_Unique_Visit"]]),
-                f"🔄 Auto Recovery — Tidak Ter-visit Tapi Pulih ({tot_auto_rec:,})": ("auto_recovery", v_auto_rec_df),
-                f"⏳ NY Visit — Belum Ter-visit & Belum Pulih ({tot_true_ny_visit:,})": ("ny_visit_true_gap", v_true_ny_visit_df),
+                f"⚠️ GAP Plan vs Actual ({gap_need_act:,})": ("gap_plan_vs_actual", v_need_only[~v_need_only["Is_Unique_Visit"]]),
+                f"⏳ NY Visit — Belum Ter-visit & Avail <=95% ({tot_true_ny_visit:,})": ("ny_visit_true_gap", v_true_ny_visit_df),
+                f"✅ Resolved — Visited 3D >95% ({cnt_resolve:,})": ("resolved_3d", v_res_df),
+                f"❌ NY Resolved — Visited <=95% ({cnt_ny_resolve:,})": ("ny_resolved_3d", v_ny_res_df),
+                f"🔍 Monitoring 3D ({cnt_monitoring:,})": ("monitoring_3d", v_mon_df),
+                f"🔄 Auto Recovery — Tidak Ter-visit & Avail >95% ({tot_auto_rec:,})": ("auto_recovery", v_auto_rec_df),
                 f"📆 Actual Visit Monthly — {ref_month or '-'} ({act_monthly_cnt:,})": ("actual_visit_monthly", v_act_monthly_df),
                 f"🗓️ Actual Visit Weekly — {ref_week or '-'} ({act_weekly_cnt:,})": ("actual_visit_weekly", v_act_weekly_df),
-                f"✅ Resolved — Visited 3D >95% ({cnt_resolve:,})": ("resolved_3d", v_res_df),
-                f"❌ NY Resolved — Visited <95% ({cnt_ny_resolve:,})": ("ny_resolved_3d", v_ny_res_df),
-                f"🔍 Monitoring 3D ({cnt_monitoring:,})": ("monitoring_3d", v_mon_df),
             }
             with ins_c1:
                 sel_sb_key = st.selectbox(

@@ -232,7 +232,42 @@ def render_capture_button(filename_prefix: str, filename_tag: str, start_id: str
         </style></head><body><button id="cap-btn" type="button" onclick="triggerCapture()">📸 Capture Report</button><script>
         function getParentDoc(){{try{{if(window.parent&&window.parent.document)return window.parent.document;}}catch(e){{}}return document;}}
         function getParentWin(){{try{{if(window.parent&&window.parent.focus)return window.parent;}}catch(e){{}}return window;}}
-        function loadH2CFromLocalOrParent(d){{return new Promise((res,rej)=>{{
+
+        function getReportElements(d, startId, endId){{
+            const s=d.getElementById(startId);
+            const e=d.getElementById(endId);
+            const main=d.querySelector('[data-testid="stMainBlockContainer"]')||d.querySelector('.block-container')||d.body;
+            if(!s||!e)return {{container:main, elements:[], top:null, bottom:null}};
+
+            const sBlock=s.closest('[data-testid="stVerticalBlock"]')||s.parentElement;
+            const eBlock=e.closest('[data-testid="stVerticalBlock"]')||e.parentElement;
+            const commonParent=(sBlock&&eBlock&&sBlock.parentElement===eBlock.parentElement)?sBlock.parentElement:main;
+
+            const children=Array.from(commonParent.children||[]);
+            const iStart=children.indexOf(sBlock);
+            const iEnd=children.indexOf(eBlock);
+            let picked=[];
+            if(iStart>=0&&iEnd>iStart){{
+                picked=children.slice(iStart+1, iEnd);
+            }}
+            picked=picked.filter(el=>{{
+                if(!el||!el.getBoundingClientRect)return false;
+                if(el.querySelector&&el.querySelector('.no-capture-zone'))return false;
+                if(el.querySelector&&el.querySelector('iframe'))return false;
+                const r=el.getBoundingClientRect();
+                return r.height>2 && r.width>20;
+            }});
+
+            let top=null, bottom=null;
+            picked.forEach(el=>{{
+                const r=el.getBoundingClientRect();
+                if(top===null||r.top<top)top=r.top;
+                if(bottom===null||r.bottom>bottom)bottom=r.bottom;
+            }});
+            return {{container:commonParent, mainContainer:main, elements:picked, top:top, bottom:bottom}};
+        }}
+
+        function loadH2C(d){{return new Promise((res,rej)=>{{
             const win=getParentWin();
             if(win.html2canvas)return res(win.html2canvas);
             if(window.html2canvas)return res(window.html2canvas);
@@ -241,97 +276,124 @@ def render_capture_button(filename_prefix: str, filename_tag: str, start_id: str
                 if(win.html2canvas)return res(win.html2canvas);
                 ex.addEventListener('load',()=>res(win.html2canvas||window.html2canvas),{{once:true}});
                 ex.addEventListener('error',()=>rej(new Error('CDN html2canvas gagal dimuat')),{{once:true}});
-                setTimeout(()=>{{if(win.html2canvas||window.html2canvas)res(win.html2canvas||window.html2canvas);else rej(new Error('Timeout memuat html2canvas'));}},4500);
+                setTimeout(()=>{{
+                    if(win.html2canvas||window.html2canvas)res(win.html2canvas||window.html2canvas);
+                    else rej(new Error('Timeout memuat html2canvas'));
+                }},4500);
                 return;
             }}
             const s=d.createElement('script');
             s.setAttribute('data-h2c','1');
             s.async=true;
             s.src='https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
-            s.onload=()=>{{const fn=win.html2canvas||window.html2canvas;if(fn)res(fn);else rej(new Error('html2canvas tidak terdeteksi'));}};
-            s.onerror=()=>rej(new Error('Koneksi ke CDN html2canvas diblokir'));
+            s.onload=()=>{{
+                const fn=win.html2canvas||window.html2canvas;
+                if(fn)res(fn); else rej(new Error('html2canvas tidak tersedia'));
+            }};
+            s.onerror=()=>rej(new Error('Gagal memuat html2canvas dari CDN'));
             (d.head||d.body||d.documentElement).appendChild(s);
         }});}}
+
         function openCleanPrintView(d, win, startId, endId, titleTxt){{
-            const s=d.getElementById(startId), e=d.getElementById(endId);
+            const info=getReportElements(d, startId, endId);
             let htmlFrag='';
-            if(s&&e&&s.parentNode===e.parentNode){{
-                let cur=s.nextSibling;
-                while(cur&&cur!==e){{
-                    if(cur.nodeType===1){{
-                        const clone=cur.cloneNode(true);
-                        clone.querySelectorAll('iframe,.no-capture-zone,[data-testid="stDownloadButton"]').forEach(el=>el.remove());
-                        clone.querySelectorAll('canvas').forEach(c=>{{
-                            try{{const img=d.createElement('img');img.src=c.toDataURL('image/png');img.style.maxWidth='100%';img.style.height='auto';c.parentNode.replaceChild(img,c);}}catch(_){{}}
-                        }});
-                        htmlFrag+=clone.outerHTML;
-                    }}
-                    cur=cur.nextSibling;
-                }}
+            if(info.elements.length>0){{
+                info.elements.forEach(el=>{{
+                    const clone=el.cloneNode(true);
+                    clone.querySelectorAll('iframe,.no-capture-zone,[data-testid="stDownloadButton"]').forEach(x=>x.remove());
+                    clone.querySelectorAll('canvas').forEach(c=>{{
+                        try{{
+                            const img=d.createElement('img');
+                            img.src=c.toDataURL('image/png');
+                            img.style.maxWidth='100%';
+                            img.style.height='auto';
+                            c.parentNode.replaceChild(img,c);
+                        }}catch(_){{}}
+                    }});
+                    htmlFrag+='<div class="rep-block">'+clone.outerHTML+'</div>';
+                }});
             }}
             if(!htmlFrag){{
-                const main=d.querySelector('[data-testid="stMainBlockContainer"]')||d.querySelector('.block-container')||d.body;
-                const clone=main.cloneNode(true);
-                clone.querySelectorAll('iframe,.no-capture-zone,[data-testid="stDownloadButton"]').forEach(el=>el.remove());
-                htmlFrag=clone.innerHTML;
+                htmlFrag='<div>Area report kosong.</div>';
             }}
             const pw=window.open('','_blank');
+            const docHtml='<!DOCTYPE html><html><head><title>'+titleTxt+'</title><style>'+
+                'body{{font-family:Arial,sans-serif;margin:10px 14px;background:#fff;color:#0f172a;zoom:0.78;}}'+
+                '.rep-block{{margin-bottom:8px;break-inside:avoid;page-break-inside:avoid;}}'+
+                'img,svg{{max-width:100%;height:auto;}}'+
+                '@media print{{@page{{size:landscape;margin:6mm;}} body{{zoom:0.72;}}}}'+
+                '</style></head><body>'+htmlFrag+'<script>setTimeout(function(){{window.print();}},400);<\/script></body></html>';
             if(!pw){{
                 win.print();
                 return;
             }}
             pw.document.open();
-            pw.document.write('<!DOCTYPE html><html><head><title>'+titleTxt+'</title><style>body{{font-family:Arial,sans-serif;margin:16px;background:#fff;color:#0f172a;}}img,svg{{max-width:100%;height:auto;}}@media print{{@page{{size:landscape;margin:8mm;}}}}</style></head><body>'+htmlFrag+'<script>setTimeout(function(){{window.print();}},350);<\/script></body></html>');
+            pw.document.write(docHtml);
             pw.document.close();
         }}
+
         async function triggerCapture(){{
             const b=document.getElementById('cap-btn');
             const orig=b.innerHTML;
             b.disabled=true;
-            b.innerHTML='⏳ Memproses...';
+            b.innerHTML='⏳ Capturing PNG...';
             try{{
                 const d=getParentDoc();
-                const win=getParentWin();
-                const h2c=await loadH2CFromLocalOrParent(d);
-                const s=d.getElementById('{start_id}');
-                const e=d.getElementById('{end_id}');
-                const container=d.querySelector('[data-testid="stMainBlockContainer"]')||d.querySelector('.block-container')||d.body;
-                let rx=0,ry=0,cw=container.scrollWidth||d.documentElement.scrollWidth,ch=Math.min(container.scrollHeight||d.documentElement.scrollHeight,7000);
-                if(s&&e){{
-                    const cr=container.getBoundingClientRect(),sr=s.getBoundingClientRect(),er=e.getBoundingClientRect();
-                    const bTop=Math.min(sr.top,er.top),bBot=Math.max(er.bottom,sr.bottom);
-                    if(sr.width>20&&(bBot-bTop)>50){{
-                        rx=Math.max(0,sr.left-cr.left-6);
-                        ry=Math.max(0,bTop-cr.top-4);
-                        cw=Math.max(120,Math.min((container.scrollWidth||cr.width)-rx,sr.width+12));
-                        ch=Math.max(180,Math.min((bBot-bTop)+12,7000));
-                    }}
+                const h2c=await loadH2C(d);
+                const info=getReportElements(d, '{start_id}', '{end_id}');
+                const targetEl=info.mainContainer||info.container||d.body;
+                const cr=targetEl.getBoundingClientRect();
+
+                let rx=0, ry=0;
+                let cw=Math.max(targetEl.scrollWidth||cr.width||1240, 800);
+                let ch=Math.min(targetEl.scrollHeight||cr.height||1200, 8500);
+
+                if(info.top!==null && info.bottom!==null && info.bottom>info.top){{
+                    const scrollY=d.documentElement.scrollTop||d.body.scrollTop||0;
+                    const absTop=info.top+scrollY;
+                    const absBot=info.bottom+scrollY;
+                    const targetAbsTop=cr.top+scrollY;
+                    ry=Math.max(0, Math.round(absTop-targetAbsTop-4));
+                    ch=Math.max(120, Math.min(Math.round(absBot-absTop+10), 8500));
                 }}
-                const cv=await h2c(container,{{
-                    scale:1.2,
+
+                const cv=await h2c(targetEl,{{
+                    scale:1.25,
                     useCORS:true,
                     allowTaint:true,
                     foreignObjectRendering:false,
                     logging:false,
                     backgroundColor:'#FFFFFF',
-                    x:rx,y:ry,width:cw,height:ch,
-                    scrollX:0,scrollY:0,
-                    windowWidth:Math.max(d.documentElement.scrollWidth,1280),
-                    windowHeight:Math.min((container.scrollHeight||d.documentElement.scrollHeight)+200,7500),
+                    x:rx,
+                    y:ry,
+                    width:cw,
+                    height:ch,
+                    scrollX:0,
+                    scrollY:0,
+                    windowWidth:Math.max(d.documentElement.scrollWidth, 1280),
+                    windowHeight:Math.min((targetEl.scrollHeight||d.documentElement.scrollHeight)+250, 9000),
                     ignoreElements:el=>{{
                         if(!el)return false;
                         if(el.tagName==='IFRAME')return true;
                         if(el.getAttribute&&el.getAttribute('data-testid')==='stDownloadButton')return true;
+                        if(el.classList&&el.classList.contains('no-capture-zone'))return true;
                         if(el.querySelector&&el.querySelector('.no-capture-zone'))return true;
                         return false;
                     }},
                     onclone:cd=>{{
                         try{{
-                            ['html','body','#root','[data-testid="stApp"]','[data-testid="stAppViewContainer"]','section[data-testid="stMain"]','[data-testid="stMainBlockContainer"]','.main','.block-container'].forEach(sel=>cd.querySelectorAll(sel).forEach(el=>{{el.style.overflow='visible';el.style.height='auto';el.style.maxHeight='none';}}));
+                            ['html','body','#root','[data-testid="stApp"]','[data-testid="stAppViewContainer"]','section[data-testid="stMain"]','[data-testid="stMainBlockContainer"]','.main','.block-container'].forEach(sel=>{{
+                                cd.querySelectorAll(sel).forEach(el=>{{
+                                    el.style.overflow='visible';
+                                    el.style.height='auto';
+                                    el.style.maxHeight='none';
+                                }});
+                            }});
                             cd.querySelectorAll('iframe').forEach(fr=>fr.remove());
                         }}catch(_e){{}}
                     }}
                 }});
+
                 const dataUrl=cv.toDataURL('image/png');
                 const dl=d.createElement('a');
                 dl.href=dataUrl;
@@ -343,9 +405,9 @@ def render_capture_button(filename_prefix: str, filename_tag: str, start_id: str
                 try{{
                     const d=getParentDoc();
                     const win=getParentWin();
-                    openCleanPrintView(d,win,'{start_id}','{end_id}','{safe_prefix}_{safe_tag}');
-                }}catch(_fallbackErr){{
-                    alert('Capture PNG terhalang browser/CDN. Gunakan Print/Save as PDF (Ctrl+P) atau screenshot layar.');
+                    openCleanPrintView(d, win, '{start_id}', '{end_id}', '{safe_prefix}_{safe_tag}');
+                }}catch(_e){{
+                    alert('Capture gagal: '+(err&&err.message?err.message:err));
                 }}
             }}finally{{
                 b.disabled=false;

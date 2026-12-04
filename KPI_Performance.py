@@ -1067,26 +1067,38 @@ def compute_ta_summary_for_site(ta_df_sub: pd.DataFrame) -> dict | None:
     }
 
 
+def _to_float(val, default: float) -> float:
+    if val is None or pd.isna(val):
+        return default
+    try:
+        num = float(val)
+        return default if math.isnan(num) or math.isinf(num) else num
+    except (ValueError, TypeError):
+        return default
+
+
 def diagnose_site_rca(row) -> pd.Series:
     rf_geo = rf_geo_map.get(str(row["Site ID"]), {"has_engpar": False})
     has_phys_overshoot = rf_geo.get("phys_overshoot", False)
     has_nbr_overlap = len(rf_geo.get("overlapping_nbrs", [])) > 0
 
-    av = row["Availability (%)"] if pd.notna(row["Availability (%)"]) else 0.0
-    acc = row["Accessibility (%)"] if pd.notna(row["Accessibility (%)"]) else nan_val
-    ret = row["Retainability (%)"] if pd.notna(row["Retainability (%)"]) else nan_val
-    rrc = row["RRC SR (%)"] if pd.notna(row["RRC SR (%)"]) else 100.0
-    erab = row["ERAB SR (%)"] if pd.notna(row["ERAB SR (%)"]) else 100.0
-    s1 = row["S1 SR (%)"] if pd.notna(row["S1 SR (%)"]) else 100.0
-    dl_prb = row["DL PRB (%)"] if pd.notna(row["DL PRB (%)"]) else 0.0
-    ul_prb = row["UL PRB (%)"] if pd.notna(row["UL PRB (%)"]) else 0.0
-    good_cqi = row["Good CQI (%)"] if pd.notna(row["Good CQI (%)"]) else 100.0
-    users = row["Max Active User"] if pd.notna(row["Max Active User"]) else 0.0
-    down_d, flap_d, tot_d = int(row["Down_Days"]), int(row["Flap_Days"]), max(int(row["Total_Days"]), 1)
+    av = _to_float(row.get("Availability (%)"), 0.0)
+    acc = _to_float(row.get("Accessibility (%)"), nan_val)
+    ret = _to_float(row.get("Retainability (%)"), nan_val)
+    rrc = _to_float(row.get("RRC SR (%)"), 100.0)
+    erab = _to_float(row.get("ERAB SR (%)"), 100.0)
+    s1 = _to_float(row.get("S1 SR (%)"), 100.0)
+    dl_prb = _to_float(row.get("DL PRB (%)"), 0.0)
+    ul_prb = _to_float(row.get("UL PRB (%)"), 0.0)
+    good_cqi = _to_float(row.get("Good CQI (%)"), 100.0)
+    users = _to_float(row.get("Max Active User"), 0.0)
+    down_d = int(_to_float(row.get("Down_Days"), 0))
+    flap_d = int(_to_float(row.get("Flap_Days"), 0))
+    tot_d = max(int(_to_float(row.get("Total_Days"), 1)), 1)
 
     comp_map = {"RRC Setup SR": rrc, "E-RAB Setup SR": erab, "S1 Signaling SR": s1}
     weakest_acc_comp = min(comp_map, key=comp_map.get)
-    weakest_acc_val = comp_map[weakest_acc_comp]
+    weakest_acc_val = float(comp_map[weakest_acc_comp])
 
     if pd.isna(acc) or av <= 0:
         acc_rca, acc_action = "Excluded (Full Sitedown / No Active Data)", "Pulihkan Availability site terlebih dahulu sebelum evaluasi Accessibility"

@@ -7,6 +7,7 @@ import html
 import io
 import math
 import os
+import re
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -589,7 +590,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. FAST C-ENGINE MEMORY-OPTIMIZED DATA LOADERS
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v30_auto_recovery"
+CACHE_VERSION = "v31_vsat_unified_filter"
 
 NEEDED_KPI_COLS = {
     "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -921,7 +922,7 @@ def precompute_rf_geometry_map(eng_df: pd.DataFrame) -> dict[str, dict]:
                     b_back = (b_to + 180.0) % 360.0
                     target_hits = any(angular_diff_deg(az, b_to) <= (hbw / 2.0) for az in az_list)
                     nbr_azs = parse_slash_floats(nr.get("Azimuth", 0), 0.0)
-                    nbr_hbw = float(nr["Horizontal Beam"]) if pd.notna(nr.get("Horizontal Beam")) else 118.0
+                    nbr_hbw = float(nr["Horizontal Beam"]) if pd.notna(nr["Horizontal Beam")) else 118.0
                     nbr_hits_back = any(angular_diff_deg(naz, b_back) <= (nbr_hbw / 2.0) for naz in nbr_azs)
                     if target_hits or nbr_hits_back:
                         overlapping_nbrs.append({
@@ -1008,7 +1009,6 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
     df["Weekly_Avail_Avg"] = pd.to_numeric(df["Weekly_Avail_Avg"], errors="coerce")
     df["Post_Mon_Avg"] = pd.to_numeric(df["Post_Mon_Avg"], errors="coerce")
 
-    # Kalkulasi otomatis Post-3D Daily Availability langsung dari raw data KPI
     kpi_df = load_all_kpi_data_cached(kpi_sig, version) if kpi_sig else pd.DataFrame()
     site_groups = {}
     if not kpi_df.empty:
@@ -1139,7 +1139,7 @@ def load_and_enrich_visit_data(filepath: str | None, mtime: float, kpi_sig: tupl
 
 
 # ---------------------------------------------------------
-# 5. LOAD DATASETS & TOP FILTER BAR (PINDAHAN DARI SIDEBAR)
+# 5. LOAD DATASETS & TOP FILTER BAR (GLOBAL UNIFIED FILTER)
 # ---------------------------------------------------------
 kpi_files = sorted(glob.glob(os.path.join(DATA_FOLDER, "*.csv")))
 ta_files = discover_ta_files()
@@ -1168,9 +1168,9 @@ with st.spinner("Memuat dataset VSAT..."):
 ub1, ub2 = st.columns([4.2, 0.8])
 with ub1:
     _scope_badge = (
-        "🔓 Full Access (4 Tabs)"
+        "🔓 Full Access (5 Tabs)"
         if CURRENT_USER["access"] == "ALL"
-        else "🔐 Restricted Access (Site-Level KPI & Regional Visit EOS)"
+        else "🔐 Restricted Access (Site-Level KPI, VSAT & Regional Visit EOS)"
     )
     st.markdown(
         f"<div style='background:#F8FAFC;border:1px solid #CBD5E1;border-left:4px solid #1B3281;"
@@ -1186,7 +1186,7 @@ with ub2:
         st.rerun()
 
 with st.expander("🎛️ Filter Operasional Global", expanded=True):
-    tf1, tf2, tf3, tf4, tf5, tf6, tf7 = st.columns([0.85, 1.35, 1.35, 1.15, 1.0, 1.0, 1.0])
+    tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8 = st.columns([0.80, 1.30, 1.30, 1.15, 1.15, 0.95, 0.95, 0.95])
 
     years = sorted(raw_df["Year"].dropna().unique().astype(int).tolist())
     with tf1:
@@ -1214,20 +1214,28 @@ with st.expander("🎛️ Filter Operasional Global", expanded=True):
     with tf4:
         selected_kabs = st.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[], key="top_filter_kab")
 
-    statuses = sorted(df_year["Status"].dropna().astype(str).unique().tolist())
+    brand_set = set(df_year["Satellite/MW Brand"].dropna().astype(str).unique().tolist())
+    if not raw_vsat_df.empty and "Satellite/MW Brand" in raw_vsat_df.columns:
+        brand_set.update([b for b in raw_vsat_df["Satellite/MW Brand"].dropna().astype(str).unique() if b != "-"])
+    brands_all = sorted(brand_set)
     with tf5:
+        selected_brands = st.multiselect("Satellite/MW Brand", brands_all, default=brands_all, key="top_filter_brand")
+
+    statuses = sorted(df_year["Status"].dropna().astype(str).unique().tolist())
+    with tf6:
         selected_status = st.multiselect("Status BAPL", statuses, default=statuses, key="top_filter_bapl")
 
     kahar_list = sorted(df_year["Status Kahar"].dropna().astype(str).unique().tolist())
-    with tf6:
+    with tf7:
         selected_kahar = st.multiselect("Status Kahar", kahar_list, default=kahar_list, key="top_filter_kahar")
 
-    with tf7:
+    with tf8:
         sla_threshold = st.slider("Baseline SLA (%)", 90.0, 99.5, 95.0, 0.5, key="top_filter_sla")
 
 mask_global = (
     df_year["Month_Label"].astype(str).isin(selected_months)
     & df_year["Provinsi"].astype(str).isin(selected_provs)
+    & df_year["Satellite/MW Brand"].astype(str).isin(selected_brands)
     & df_year["Status"].astype(str).isin(selected_status)
     & df_year["Status Kahar"].astype(str).isin(selected_kahar)
 )
@@ -1470,7 +1478,7 @@ def diagnose_site_rca(row) -> pd.Series:
     elif av < 98.0:
         acc_rca, acc_action = f"Cell Availability Flap / Node Reset ({weakest_acc_comp} Drop)", "Cek alarm power/solar & log reboot eNodeB saat jam drop"
     else:
-        acc_rca, acc_action = f"RRC / Radio Setup Failure ({weakest_acc_comp} = {_fmt_pct2(weakest_acc_val, 100.0)}%)", "Prioritas: Evaluasi RET down-tilt (cegah sporadic distant UE capture) & audit timer T300/T302 / trace cause code FiberHome"
+        acc_rca = f"RRC / Radio Setup Failure ({weakest_acc_comp} = {_fmt_pct2(weakest_acc_val, 100.0)}%)"
         acc_action = "Prioritas: Evaluasi RET down-tilt (cegah sporadic distant UE capture) & audit timer T300/T302 / trace cause code FiberHome"
 
     if pd.isna(ret) or av <= 0:
@@ -1487,7 +1495,8 @@ def diagnose_site_rca(row) -> pd.Series:
     elif av < 98.0 and (down_d > 0 or flap_d > 0):
         ret_rca, ret_action = "Abrupt Cell Outage / Power Reset (Session Terputus)", "Investigasi kestabilan power supply / rectifier / VSAT modem"
     else:
-        rret_rca, ret_action = f"Abnormal Radio Release (eRAB Drop {_fmt_pct2(100 - _to_float(ret, 100.0), 0.0)}%)", "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
+        ret_rca = f"Abnormal Radio Release (eRAB Drop {_fmt_pct2(100 - _to_float(ret, 100.0), 0.0)}%)"
+        ret_action = "Cek top release cause counter (Radio vs Transport vs OM) & evaluasi RET tilt"
 
     if av == 0:
         avail_rca, avail_action = f"Full Sitedown ({down_d}/{tot_d} Hari Down Total)", "Prioritas dispatch FLM: cek power/solar, baterai & perangkat modem/RRU"
@@ -1567,25 +1576,29 @@ site_meta_df = (
 )
 
 # ---------------------------------------------------------
-# 7. MAIN NAVIGATION TABS (ROLE-BASED ACCESS CONTROL)
+# 7. MAIN NAVIGATION TABS (VSAT DI SEBELAH SITE-LEVEL KPI)
 # ---------------------------------------------------------
 IS_FULL_ACCESS = CURRENT_USER.get("access") == "ALL"
 
 if IS_FULL_ACCESS:
-    tab_prov, tab_site, tab_analisa, tab_visit, tab_vsat = st.tabs(
+    tab_prov, tab_site, tab_vsat, tab_analisa, tab_visit = st.tabs(
         [
             "🗺️ Dashboard Provinsi & SLA",
             "📡 Site-Level KPI Monitor",
+            "🛰️ Data VSAT Monitoring",
             "🧠 Analisa KPI & Root Cause",
             "🚐 Regional Visit EOS",
-            "🛰️ Data VSAT Monitoring",
         ]
     )
 else:
     tab_prov = None
     tab_analisa = None
-    tab_site, tab_visit, tab_vsat = st.tabs(
-        ["📡 Site-Level KPI Monitor", "🚐 Regional Visit EOS", "🛰️ Data VSAT Monitoring"]
+    tab_site, tab_vsat, tab_visit = st.tabs(
+        [
+            "📡 Site-Level KPI Monitor",
+            "🛰️ Data VSAT Monitoring",
+            "🚐 Regional Visit EOS",
+        ]
     )
 
 # =========================================================
@@ -1934,12 +1947,10 @@ with tab_site:
         period_str = f"{start_d.strftime('%d %b %Y')} – {end_d.strftime('%d %b %Y')}"
 
         if site_filter_mode == "Multiple Values (Custom List)":
-            import re
             tokens = [t.strip().upper() for t in re.split(r"[,;\n\r\t|]+", str(custom_sitelist_raw)) if t.strip()]
             expanded_tokens = []
             for tk in tokens:
                 expanded_tokens.extend([x.strip() for x in tk.split() if x.strip()])
-            # Preserve order without duplicates
             seen_tok = set()
             ordered_tokens = []
             for tk in expanded_tokens:
@@ -1947,7 +1958,6 @@ with tab_site:
                     seen_tok.add(tk)
                     ordered_tokens.append(tk)
 
-            # Match by Site ID or Site ID Opsel
             opsel_to_sid = {}
             for _, mrow in site_meta_df.iterrows():
                 sid_u = str(mrow["Site ID"]).strip().upper()
@@ -1999,9 +2009,6 @@ with tab_site:
             site_banner_meta = f"Site: <b>{html.escape(str(meta_row['Site ID']))} ({html.escape(str(meta_row['Site ID Opsel']))}) — {html.escape(str(meta_row['Site Name']))}</b> &nbsp;|&nbsp; {html.escape(str(meta_row['Kab/Kota']))}, {html.escape(str(meta_row['Provinsi']))} &nbsp;|&nbsp; Periode: <b>{html.escape(period_str)}</b>"
 
         with ctrl5:
-            render_capture_button("Site_KPI_Report", chart_suffix, "site-capture-start", "site-capture-end")
-
-        with ctrl4:
             render_capture_button("Site_KPI_Report", chart_suffix, "site-capture-start", "site-capture-end")
 
     if site_df.empty:
@@ -2206,7 +2213,255 @@ with tab_site:
 
 
 # =========================================================
-# TAB 3: ANALISA KPI, TIMING ADVANCE & G-NET TILT SIMULATOR
+# TAB 3: DATA VSAT MONITORING (DI SEBELAH SITE-LEVEL KPI)
+# =========================================================
+with tab_vsat:
+    if raw_vsat_df.empty:
+        st.warning(
+            f"Data VSAT belum ditemukan di folder **`{VSAT_DATA_FOLDER}/`** (contoh: `2026_11_November_Daily_VSAT.csv`). "
+            f"Silakan buat folder `{VSAT_DATA_FOLDER}/` dan masukkan file CSV VSAT harian."
+        )
+    else:
+        # Sinkronisasi penuh dengan Filter Operasional Global (Tahun, Bulan, Provinsi, Kab/Kota, Brand, Status, Kahar)
+        v_mask = pd.Series(True, index=raw_vsat_df.index)
+        if selected_years:
+            v_mask &= raw_vsat_df["Year"].isin(selected_years)
+        if selected_months:
+            v_mask &= raw_vsat_df["Month_Label"].astype(str).isin(selected_months)
+        if selected_provs:
+            v_mask &= raw_vsat_df["Provinsi"].astype(str).isin(selected_provs)
+        if selected_kabs:
+            v_mask &= raw_vsat_df["Kab/Kota"].astype(str).isin(selected_kabs)
+        if selected_brands and "Satellite/MW Brand" in raw_vsat_df.columns:
+            v_mask &= raw_vsat_df["Satellite/MW Brand"].astype(str).isin(selected_brands + ["-"])
+        if selected_status and "Status" in raw_vsat_df.columns:
+            v_mask &= raw_vsat_df["Status"].astype(str).isin(selected_status + ["-"])
+        if selected_kahar and "Status Kahar" in raw_vsat_df.columns:
+            v_mask &= raw_vsat_df["Status Kahar"].astype(str).isin(selected_kahar + ["-"])
+
+        vsat_base = raw_vsat_df[v_mask]
+        if vsat_base.empty:
+            st.warning("Tidak ada data VSAT yang sesuai dengan Filter Operasional Global di atas.")
+            st.stop()
+
+        v_min_d = vsat_base["Date_Parsed"].min().date()
+        v_max_d = vsat_base["Date_Parsed"].max().date()
+        v_site_meta = (
+            vsat_base[["ID Site", "ID Site Opsel", "Nama Site", "Provinsi", "Kab/Kota", "Satellite/MW Brand", "Penyedia Transmisi"]]
+            .drop_duplicates(subset=["ID Site"])
+            .astype(str)
+        )
+
+        # Bar Kontrol VSAT (Tanpa dropdown Bulan/Provinsi/Brand terpisah, Capture Report tetap tersedia)
+        with st.container(border=True):
+            vs1, vs2, vs3, vs4, vs5 = st.columns([1.05, 0.95, 1.45, 0.85, 0.72])
+            with vs1:
+                v_date_range = st.date_input(
+                    "📅 Tanggal Grafik VSAT:",
+                    value=(v_min_d, v_max_d),
+                    min_value=v_min_d,
+                    max_value=v_max_d,
+                    key="vsat_date_range",
+                )
+            with vs2:
+                v_filter_mode = st.selectbox(
+                    "🎛️ Mode Filter Site:",
+                    ["Single Value", "Multiple Values (Custom List)"],
+                    index=0,
+                    key="vsat_filter_mode_sel",
+                )
+
+            v_site_opts = ["ALL SITES (Aggregate Terfilter)"] + sorted(
+                (v_site_meta["ID Site"] + " | " + v_site_meta["ID Site Opsel"] + " - " + v_site_meta["Nama Site"]).tolist()
+            )
+            if v_filter_mode == "Single Value":
+                with vs3:
+                    v_sel_site_lbl = st.selectbox("🎯 Pilih Site ID VSAT:", v_site_opts, index=0, key="vsat_site_sel")
+                v_custom_raw = ""
+            else:
+                with vs3:
+                    v_custom_raw = st.text_area(
+                        "📋 Paste Custom Sitelist VSAT (Site ID / Opsel ID):",
+                        height=74,
+                        placeholder="Contoh:\nKLB00111, KLB00112",
+                        key="vsat_custom_sitelist",
+                    )
+                v_sel_site_lbl = "ALL SITES (Aggregate Terfilter)"
+
+            with vs4:
+                v_gran = st.selectbox("🗓️ Kategori Axis:", ["Day", "Week", "Month", "Year"], index=0, key="vsat_gran_sel")
+
+            if isinstance(v_date_range, (tuple, list)) and len(v_date_range) == 2:
+                vd_s, vd_e = v_date_range[0], v_date_range[1]
+            elif isinstance(v_date_range, (tuple, list)) and len(v_date_range) == 1:
+                vd_s = vd_e = v_date_range[0]
+            else:
+                vd_s = vd_e = v_date_range
+
+            v_dt_df = vsat_base[(vsat_base["Date_Parsed"].dt.date >= vd_s) & (vsat_base["Date_Parsed"].dt.date <= vd_e)]
+            if v_dt_df.empty:
+                st.warning("Tidak ada data VSAT pada rentang tanggal yang dipilih.")
+                st.stop()
+
+            v_period_str = f"{vd_s.strftime('%d %b %Y')} – {vd_e.strftime('%d %b %Y')}"
+            if v_filter_mode == "Multiple Values (Custom List)":
+                raw_toks = [t.strip().upper() for t in re.split(r"[,;\n\r\t|]+", str(v_custom_raw)) if t.strip()]
+                exp_toks = []
+                for tk in raw_toks:
+                    exp_toks.extend([x.strip() for x in tk.split() if x.strip()])
+                valid_vsids = set(v_site_meta["ID Site"].astype(str).str.strip().str.upper().tolist())
+                v_ops_map = {
+                    str(r["ID Site Opsel"]).strip().upper(): str(r["ID Site"]).strip().upper()
+                    for _, r in v_site_meta.iterrows()
+                    if str(r["ID Site Opsel"]).strip().upper() not in ("", "-")
+                }
+                m_sids = []
+                for tk in exp_toks:
+                    if tk in valid_vsids and tk not in m_sids:
+                        m_sids.append(tk)
+                    elif tk in v_ops_map and v_ops_map[tk] not in m_sids:
+                        m_sids.append(v_ops_map[tk])
+                if not exp_toks:
+                    st.info("Silakan paste daftar Site ID VSAT pada kolom **Paste Custom Sitelist VSAT**.")
+                    st.stop()
+                if not m_sids:
+                    st.warning("Tidak ada Site ID VSAT yang cocok pada filter aktif.")
+                    st.stop()
+                v_scope_df = v_dt_df[v_dt_df["ID Site"].astype(str).str.strip().str.upper().isin(m_sids)]
+                v_suffix = f"Custom_{len(m_sids)}_Sites"
+                v_scope_title = f"Custom Sitelist VSAT ({len(m_sids)} Site) — {v_period_str}"
+                v_banner_meta = f"Mode: <b>Multiple Values (Custom List — {len(m_sids)} Site)</b> &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
+            elif v_sel_site_lbl == "ALL SITES (Aggregate Terfilter)":
+                v_scope_df = v_dt_df
+                v_suffix = "ALL SITES"
+                v_scope_title = f"Agregat {v_scope_df['ID Site'].nunique()} Site VSAT Terfilter ({v_period_str})"
+                v_banner_meta = f"Scope: <b>ALL SITES ({v_scope_df['ID Site'].nunique()} Site VSAT)</b> &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
+            else:
+                v_sid = v_sel_site_lbl.split(" | ")[0].strip()
+                v_scope_df = v_dt_df[v_dt_df["ID Site"].astype(str) == v_sid]
+                v_suffix = v_sid
+                v_mrow = v_site_meta[v_site_meta["ID Site"] == v_sid].iloc[0]
+                v_scope_title = f"{v_mrow['ID Site']} ({v_mrow['ID Site Opsel']}) — {v_mrow['Nama Site']} | {v_mrow['Kab/Kota']}, {v_mrow['Provinsi']} | {v_mrow['Satellite/MW Brand']}"
+                v_banner_meta = f"Site: <b>{html.escape(v_mrow['ID Site'])} — {html.escape(v_mrow['Nama Site'])}</b> &nbsp;|&nbsp; {html.escape(v_mrow['Satellite/MW Brand'])} &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
+
+            with vs5:
+                render_capture_button("VSAT_KPI_Report", v_suffix, "vsat-capture-start", "vsat-capture-end")
+
+        if v_scope_df.empty:
+            st.warning("Tidak ada data VSAT untuk pilihan site tersebut pada rentang tanggal ini.")
+            st.stop()
+
+        st.markdown(render_collab_banner("DATA VSAT / SATELITE KPI MONITORING — PAKET 6", v_banner_meta), unsafe_allow_html=True)
+        st.info(f"**Scope Grafik VSAT:** {v_scope_title}")
+
+        def _calc_vsat_metric(df_sub: pd.DataFrame, raw_col: str, num_col: str, den_col: str) -> float:
+            if num_col in df_sub.columns and den_col in df_sub.columns:
+                den_sum = float(df_sub[den_col].sum(skipna=True))
+                if den_sum > 0:
+                    return float(df_sub[num_col].sum(skipna=True)) / den_sum
+            if raw_col in df_sub.columns:
+                return float(df_sub[raw_col].mean(skipna=True))
+            return float("nan")
+
+        vk_cols = st.columns(6)
+        for kw, (kpi_lbl, raw_c, num_c, den_c, unit_s, _, fmt_s) in zip(vk_cols, VSAT_KPI_SPECS):
+            val_m = _calc_vsat_metric(v_scope_df, raw_c, num_c, den_c)
+            disp_m = f"{val_m:{fmt_s.lstrip('.')}} {unit_s}" if pd.notna(val_m) else "N/A"
+            kw.metric(f"{kpi_lbl.split(' (')[0]} ({unit_s})", disp_m)
+
+        st.markdown("")
+
+        if v_gran == "Day":
+            vt_sort = v_scope_df["Date_Parsed"].dt.floor("D")
+            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
+        elif v_gran == "Week":
+            _, vt_sort, _, vt_label = build_sun_sat_week_cols(v_scope_df["Date_Parsed"])
+        elif v_gran == "Month":
+            vt_sort = v_scope_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
+            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%b %Y")
+        else:
+            vt_sort = v_scope_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
+            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%Y")
+
+        vts_tmp = pd.DataFrame({"Time_Sort": vt_sort, "Time_Label": vt_label})
+        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+            if num_c in v_scope_df.columns and den_c in v_scope_df.columns:
+                vts_tmp[f"{num_c}__s"] = v_scope_df[num_c]
+                vts_tmp[f"{den_c}__s"] = v_scope_df[den_c]
+            vts_tmp[f"{raw_c}__m"] = v_scope_df[raw_c]
+
+        agg_spec = {}
+        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+            if f"{num_c}__s" in vts_tmp.columns and f"{den_c}__s" in vts_tmp.columns:
+                agg_spec[f"{num_c}__s"] = (f"{num_c}__s", "sum")
+                agg_spec[f"{den_c}__s"] = (f"{den_c}__s", "sum")
+            agg_spec[f"{raw_c}__m"] = (f"{raw_c}__m", "mean")
+
+        vts_df = vts_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True).agg(**agg_spec).sort_values("Time_Sort")
+        del vts_tmp
+
+        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+            if f"{num_c}__s" in vts_df.columns and f"{den_c}__s" in vts_df.columns:
+                denom_safe = vts_df[f"{den_c}__s"].replace(0, nan_val)
+                vts_df[raw_c] = (vts_df[f"{num_c}__s"] / denom_safe).fillna(vts_df[f"{raw_c}__m"]).round(3)
+            else:
+                vts_df[raw_c] = vts_df[f"{raw_c}__m"].round(3)
+
+        def _render_vsat_chart(df_p, y_col, header_title, unit_str, y_fmt=".2f"):
+            fig_v = go.Figure()
+            fig_v.add_trace(
+                go.Scatter(
+                    x=df_p["Time_Label"],
+                    y=df_p[y_col],
+                    mode="lines+markers" if len(df_p) <= 35 else "lines",
+                    line=dict(color="#1B3281", width=2.2),
+                    marker=dict(size=5, color="#F37021"),
+                    connectgaps=True,
+                    hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}} {unit_str}</b><extra></extra>",
+                )
+            )
+            fig_v.update_layout(
+                title=dict(text=header_title, font=dict(size=13, color="#1E293B"), x=0.5, xanchor="center"),
+                height=250,
+                margin=dict(l=35, r=15, t=36, b=45),
+                plot_bgcolor="#FFFFFF",
+                paper_bgcolor="#FFFFFF",
+                xaxis=dict(
+                    title="",
+                    tickangle=-90 if len(df_p) > 15 else (-35 if len(df_p) > 6 else 0),
+                    tickfont=dict(size=9, color="#64748B"),
+                    showgrid=False,
+                ),
+                yaxis=dict(title=unit_str, tickfont=dict(size=10, color="#64748B"), gridcolor="#F1F5F9"),
+                showlegend=False,
+            )
+            with st.container(border=True):
+                st.plotly_chart(fig_v, use_container_width=True)
+
+        # Capture Report VSAT hanya menangkap 6 KPI Chart saja
+        st.markdown('<div id="vsat-capture-start"></div>', unsafe_allow_html=True)
+
+        vsat_chart_cards = [
+            ("Transport DL (kbps)", f"Transport Usage DL (kbps) — {v_suffix}", "kbps", ".2f"),
+            ("Transport UL (kbps)", f"Transport Usage UL (kbps) — {v_suffix}", "kbps", ".2f"),
+            ("Signal Quality Factor (dB)", f"Signal Quality Factor (dB) — {v_suffix}", "dB", ".2f"),
+            ("Stream Error Rate (%)", f"Stream Error Rate (%) — {v_suffix}", "%", ".3f"),
+            ("Es/No (dB)", f"Es/No (dB) — {v_suffix}", "dB", ".2f"),
+            ("Ping (ms)", f"Ping (ms) — {v_suffix}", "ms", ".2f"),
+        ]
+        for r_start in range(0, 6, 3):
+            r_cols = st.columns(3)
+            for cw, (y_c, h_txt, u_str, y_f) in zip(r_cols, vsat_chart_cards[r_start:r_start + 3]):
+                with cw:
+                    _render_vsat_chart(vts_df, y_c, h_txt, u_str, y_f)
+
+        st.markdown('<div id="vsat-capture-end"></div>', unsafe_allow_html=True)
+        del vts_df
+        gc.collect()
+
+
+# =========================================================
+# TAB 4: ANALISA KPI, TIMING ADVANCE & G-NET TILT SIMULATOR
 # =========================================================
 if tab_analisa is not None:
   with tab_analisa:
@@ -2689,7 +2944,7 @@ if tab_analisa is not None:
       gc.collect()
 
 # =========================================================
-# TAB 4: REGIONAL VISIT EOS (PLAN VS ACTUAL & POST-VISIT IMPACT)
+# TAB 5: REGIONAL VISIT EOS (PLAN VS ACTUAL & POST-VISIT IMPACT)
 # =========================================================
 with tab_visit:
     visit_file_path = discover_visit_file()
@@ -2704,7 +2959,6 @@ with tab_visit:
             "Pastikan file sudah di-push ke folder `Data_Visit/` di repository GitHub."
         )
     else:
-        # Filter Bar + Capture Report
         with st.container(border=True):
             vf1, vf2, vf3, vf4, vf5 = st.columns([1.25, 1.05, 1.05, 1.05, 0.72])
             prov_opts = ["ALL"] + sorted([p for p in visit_df["Provinsi"].dropna().unique() if p not in ("", "UNKNOWN")])
@@ -2733,7 +2987,6 @@ with tab_visit:
                 v_tag = f"{sel_v_prov}_{sel_v_prob}_{sel_v_month}_{sel_v_week}"
                 render_capture_button("Regional_Visit_EOS_Report", v_tag, "visit-capture-start", "visit-capture-end")
 
-        # Apply base filters (Provinsi, Problem, Week)
         v_base = visit_df.copy()
         if sel_v_prov != "ALL":
             v_base = v_base[v_base["Provinsi"] == sel_v_prov]
@@ -2742,7 +2995,6 @@ with tab_visit:
         if sel_v_week != "ALL":
             v_base = v_base[v_base["Report_Week"] == sel_v_week]
 
-        # Apply Month filter cleanly for Need/Plan vs Actual
         if sel_v_month != "ALL":
             v_need_df = v_base[
                 (v_base["Plan_Month"] == sel_v_month)
@@ -2798,7 +3050,6 @@ with tab_visit:
             unsafe_allow_html=True,
         )
 
-        # 8-CARD EXECUTIVE SCOREBOARD (TINGGI SERAGAM 96PX + BREAKDOWN AUTO RECOVERY & NY VISIT)
         sc1, sc2, sc3, sc4, sc5, sc6, sc7, sc8 = st.columns(8)
         with sc1:
             st.metric("📋 Total Need Visit", f"{tot_need:,}", f"Plan: {tot_plan:,} logs", delta_color="off")
@@ -2817,7 +3068,6 @@ with tab_visit:
         with sc8:
             st.metric("🔍 Monitoring (3D)", f"{cnt_monitoring:,} site", delta=None)
 
-        # SITELIST INSPECTOR & CSV EXPORT PER SCOREBOARD METRIC (HIDDEN SAAT CAPTURE REPORT)
         with st.container(border=True):
             st.markdown("<div class='no-capture-zone' style='display:none;'></div>", unsafe_allow_html=True)
             ins_c1, ins_c2, ins_c3 = st.columns([1.6, 2.2, 0.9])
@@ -2871,7 +3121,6 @@ with tab_visit:
             else:
                 st.dataframe(sb_tbl_df[sb_show_cols], use_container_width=True, hide_index=True, height=210)
 
-        # ROW 1: MONTHLY TREND (PLAN VS ACTUAL) + PROVINSI & PROBLEM BREAKDOWN
         r1_left, r1_mid, r1_right = st.columns([1.35, 1.05, 1.05])
 
         with r1_left:
@@ -2949,481 +3198,208 @@ with tab_visit:
                 fig_vpv.update_layout(
                     barmode="group", height=255, margin=dict(l=8, r=8, t=24, b=8),
                     xaxis=dict(title="", tickfont=dict(size=9)),
-                    yaxis=dict(title="Jumlah Visit", tickfont=dict(size=9), range=[0, max_pv_y * 1.22]),
+                    yaxis=dict(title="Site Visit", tickfont=dict(size=9), range=[0, max_pv_y * 1.22]),
                     legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, font=dict(size=8.5)),
                     plot_bgcolor="white",
                 )
                 st.plotly_chart(fig_vpv, use_container_width=True)
-                st.dataframe(
-                    df_pv_br[["Provinsi", "Total Plan", "Actual Visit", "Auto Rec", "GAP", "% Achv"]],
-                    use_container_width=True, hide_index=True, height=175,
-                )
+                st.dataframe(df_pv_br, use_container_width=True, hide_index=True, height=175)
 
         with r1_right:
             with st.container(border=True):
-                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>⚙️ Breakdown Problem Category (Plan vs Actual)</div>", unsafe_allow_html=True)
-                pc_rows = []
-                for pc in ["POWER", "VSAT", "BTS", "OTHER"]:
-                    sub_n = v_need_only[v_need_only["Problem_Category"] == pc]
-                    sub_a = v_act_df[v_act_df["Problem_Category"] == pc]
-                    sub_ar = v_auto_rec_df[v_auto_rec_df["Problem_Category"] == pc]
+                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>⚙️ Breakdown Problem Category (Power, VSAT, BTS)</div>", unsafe_allow_html=True)
+                cat_order = ["POWER", "VSAT", "BTS", "OTHER"]
+                cat_rows = []
+                for ct in cat_order:
+                    sub_n = v_need_only[v_need_only["Problem_Category"] == ct]
+                    sub_a = v_act_df[v_act_df["Problem_Category"] == ct]
+                    sub_ar = v_auto_rec_df[v_auto_rec_df["Problem_Category"] == ct]
                     p_cnt = int(len(sub_n))
                     a_cnt = int(len(sub_a))
                     ar_cnt = int(len(sub_ar))
-                    pc_rows.append({
-                        "Category": pc,
+                    if p_cnt == 0 and a_cnt == 0 and ct == "OTHER":
+                        continue
+                    cat_rows.append({
+                        "Category": ct,
                         "Total Plan": p_cnt,
                         "Actual Visit": a_cnt,
                         "Auto Rec": ar_cnt,
                         "GAP": p_cnt - a_cnt,
                         "% Achv": round((a_cnt / p_cnt * 100.0), 1) if p_cnt > 0 else 0.0,
                     })
-                df_pc_br = pd.DataFrame(pc_rows)
-                fig_vpc = go.Figure()
-                fig_vpc.add_trace(go.Bar(
-                    x=df_pc_br["Category"], y=df_pc_br["Total Plan"],
-                    name="Total Plan", marker_color="#FCD34D",
-                    text=df_pc_br["Total Plan"], textposition="outside",
-                ))
-                fig_vpc.add_trace(go.Bar(
-                    x=df_pc_br["Category"], y=df_pc_br["Actual Visit"],
-                    name="Actual Visit", marker_color="#1B3281",
-                    text=df_pc_br["Actual Visit"], textposition="outside",
-                ))
-                max_pc_y = max(int(df_pc_br[["Total Plan", "Actual Visit"]].max().max()), 5)
-                fig_vpc.update_layout(
-                    barmode="group", height=255, margin=dict(l=8, r=8, t=24, b=8),
-                    xaxis=dict(title="", tickfont=dict(size=9)),
-                    yaxis=dict(title="Jumlah Visit", tickfont=dict(size=9), range=[0, max_pc_y * 1.22]),
-                    legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, font=dict(size=8.5)),
-                    plot_bgcolor="white",
-                )
-                st.plotly_chart(fig_vpc, use_container_width=True)
-                st.dataframe(
-                    df_pc_br[["Category", "Total Plan", "Actual Visit", "Auto Rec", "GAP", "% Achv"]],
-                    use_container_width=True, hide_index=True, height=175,
-                )
-
-        # ROW 2: WORST 10 REPEAT-PROBLEM SITES + POST-VISIT AVAILABILITY IMPACT
-        r2_left, r2_right = st.columns([1.25, 1.15])
-
-        with r2_left:
-            with st.container(border=True):
-                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>🚨 Worst 10 Sites — Frekuensi Terbanyak Ter-record Need Visit</div>", unsafe_allow_html=True)
-                need_only_df = v_need_only.copy()
-                if need_only_df.empty:
-                    st.info("Tidak ada data site Need Visit pada filter terpilih.")
-                else:
-                    w10_df = (
-                        need_only_df.sort_values("Report_Week")
-                        .groupby(["Site_ID_Key", "Site_Name", "Provinsi"], as_index=False)
-                        .agg(
-                            Need_Visit=("Site_ID_Key", "count"),
-                            Plan_Visit=("Is_Plan_Visit", "sum"),
-                            Actual_Visit=("Is_Unique_Visit", "sum"),
-                            Auto_Rec=("Is_Auto_Recovery", "sum"),
-                            Last_Problem=("Problem_Category", "last"),
-                            Last_RCA=("Sub_RCA", "last"),
-                            Last_Status=("Auto_3D_Status", "last"),
-                        )
-                        .sort_values(["Need_Visit", "Actual_Visit"], ascending=[False, False])
-                        .head(10)
-                        .reset_index(drop=True)
-                    )
-                    w10_df.insert(0, "Rank", range(1, len(w10_df) + 1))
-                    w10_df["Prov"] = w10_df["Provinsi"].map(lambda x: PROV_SHORT.get(x, x))
-                    w10_df["Site_Label"] = w10_df["Site_ID_Key"] + " (" + w10_df["Site_Name"].astype(str) + ")"
-
-                    fig_w10 = go.Figure()
-                    w10_plot = w10_df.iloc[::-1]
-                    fig_w10.add_trace(go.Bar(
-                        y=w10_plot["Site_Label"], x=w10_plot["Need_Visit"],
-                        orientation="h", name="Need Visit (Logs)", marker_color="#E15759",
-                        text=w10_plot["Need_Visit"], textposition="outside",
+                df_cat_br = pd.DataFrame(cat_rows)
+                if not df_cat_br.empty:
+                    fig_vcat = go.Figure()
+                    fig_vcat.add_trace(go.Bar(
+                        x=df_cat_br["Category"], y=df_cat_br["Total Plan"],
+                        name="Total Plan", marker_color="#FCD34D",
+                        text=df_cat_br["Total Plan"], textposition="outside",
                     ))
-                    fig_w10.add_trace(go.Bar(
-                        y=w10_plot["Site_Label"], x=w10_plot["Actual_Visit"],
-                        orientation="h", name="Actual Visit", marker_color="#1B3281",
-                        text=w10_plot["Actual_Visit"], textposition="outside",
+                    fig_vcat.add_trace(go.Bar(
+                        x=df_cat_br["Category"], y=df_cat_br["Actual Visit"],
+                        name="Actual Visit", marker_color="#F37021",
+                        text=df_cat_br["Actual Visit"], textposition="outside",
                     ))
-                    max_w10_x = max(int(w10_df["Need_Visit"].max()), 3)
-                    fig_w10.update_layout(
-                        barmode="group", height=290, margin=dict(l=8, r=28, t=24, b=8),
-                        xaxis=dict(title="Jumlah Kejadian / Visit", tickfont=dict(size=9), range=[0, max_w10_x * 1.22]),
-                        yaxis=dict(title="", tickfont=dict(size=8.5)),
+                    max_ct_y = max(int(df_cat_br[["Total Plan", "Actual Visit"]].max().max()), 5)
+                    fig_vcat.update_layout(
+                        barmode="group", height=255, margin=dict(l=8, r=8, t=24, b=8),
+                        xaxis=dict(title="", tickfont=dict(size=9)),
+                        yaxis=dict(title="Site Visit", tickfont=dict(size=9), range=[0, max_ct_y * 1.22]),
                         legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, font=dict(size=8.5)),
                         plot_bgcolor="white",
                     )
-                    st.plotly_chart(fig_w10, use_container_width=True)
-                    st.dataframe(
-                        w10_df[["Rank", "Site_ID_Key", "Site_Name", "Prov", "Last_Problem", "Need_Visit", "Actual_Visit", "Auto_Rec", "Last_Status"]].rename(
-                            columns={"Site_ID_Key": "Site ID", "Site_Name": "Site Name", "Last_Problem": "Problem", "Need_Visit": "Need", "Actual_Visit": "Actual", "Auto_Rec": "AutoRec", "Last_Status": "3D Status"}
-                        ),
-                        use_container_width=True, hide_index=True, height=215,
+                    st.plotly_chart(fig_vcat, use_container_width=True)
+                    st.dataframe(df_cat_br, use_container_width=True, hide_index=True, height=175)
+
+        r2_left, r2_right = st.columns([1.45, 1.05])
+        with r2_left:
+            with st.container(border=True):
+                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>🗓️ Tren Mingguan (W17–W48): Plan vs Actual & Resolved vs NY Resolved</div>", unsafe_allow_html=True)
+                w_asc = sorted(all_weeks, key=lambda x: int("".join(ch for ch in str(x) if ch.isdigit()) or 0))
+                wk_rows = []
+                for wk in w_asc:
+                    sub_w = v_base[v_base["Report_Week"] == wk]
+                    sub_wn = sub_w[sub_w["Is_Need_Visit"]]
+                    sub_wa = sub_w[sub_w["Is_Unique_Visit"]]
+                    wk_rows.append({
+                        "Week": wk,
+                        "Plan": int(len(sub_wn)),
+                        "Actual Visit": int(len(sub_wa)),
+                        "Auto Rec": int((sub_wn["Is_Auto_Recovery"]).sum()),
+                        "Resolved": int((sub_wa["Auto_3D_Status"] == "Resolved").sum()),
+                        "NY Resolved": int((sub_wa["Auto_3D_Status"] == "NY Resolved").sum()),
+                        "Monitoring": int((sub_wa["Auto_3D_Status"] == "Monitoring").sum()),
+                    })
+                df_wk_tr = pd.DataFrame(wk_rows)
+                if not df_wk_tr.empty:
+                    fig_vwk = go.Figure()
+                    fig_vwk.add_trace(go.Bar(x=df_wk_tr["Week"], y=df_wk_tr["Plan"], name="Need / Plan Visit", marker_color="rgba(148, 163, 184, 0.55)"))
+                    fig_vwk.add_trace(go.Scatter(x=df_wk_tr["Week"], y=df_wk_tr["Actual Visit"], mode="lines+markers", name="Actual On-Site", line=dict(color="#1B3281", width=2.2), marker=dict(size=5)))
+                    fig_vwk.add_trace(go.Scatter(x=df_wk_tr["Week"], y=df_wk_tr["Resolved"], mode="lines+markers", name="Resolved (3D >95%)", line=dict(color="#16A34A", width=2.0), marker=dict(size=5)))
+                    fig_vwk.add_trace(go.Scatter(x=df_wk_tr["Week"], y=df_wk_tr["Auto Rec"], mode="lines+markers", name="Auto Recovery", line=dict(color="#0284C7", width=1.8, dash="dot"), marker=dict(size=4)))
+                    fig_vwk.update_layout(
+                        height=245, margin=dict(l=8, r=8, t=24, b=8),
+                        xaxis=dict(title="", tickangle=-45, tickfont=dict(size=8.5)),
+                        yaxis=dict(title="Jumlah Site", tickfont=dict(size=9)),
+                        legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, font=dict(size=8.5)),
+                        plot_bgcolor="white",
                     )
+                    st.plotly_chart(fig_vwk, use_container_width=True)
 
         with r2_right:
             with st.container(border=True):
-                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>📊 Evaluasi Dampak Availability: Pre-Weekly vs Post-3D Monitoring (Auto KPI)</div>", unsafe_allow_html=True)
-                impact_df = v_act_df.dropna(subset=["Weekly_Avail_Avg", "Post_Mon_Avg"]).copy()
-                if impact_df.empty:
-                    st.info("Data pairing Pre (`Weekly_Avail_Avg`) & Post (`Post_Mon_Avg`) belum tersedia untuk filter terpilih.")
-                else:
-                    avg_pre = float(impact_df["Weekly_Avail_Avg"].mean())
-                    avg_post = float(impact_df["Post_Mon_Avg"].mean())
-                    avg_delta = avg_post - avg_pre
-                    improved_cnt = int((impact_df["Avail_Delta_3D"] > 0).sum())
-
-                    ic1, ic2, ic3 = st.columns(3)
-                    with ic1:
-                        st.metric("Pre Weekly Avg", f"{avg_pre:.2f}%", f"{len(impact_df)} visited events", delta_color="off")
-                    with ic2:
-                        st.metric("Post 3D Mon Avg", f"{avg_post:.2f}%", f"{avg_delta:+.2f}% delta")
-                    with ic3:
-                        st.metric("Sites Improved", f"{improved_cnt} / {len(impact_df)}", f"{(improved_cnt/len(impact_df)*100):.1f}% naik")
-
-                    grp_imp = (
-                        impact_df.groupby("Auto_3D_Status", as_index=False)
-                        .agg(
-                            Events=("Site_ID_Key", "count"),
-                            Pre_Avg=("Weekly_Avail_Avg", "mean"),
-                            Post_Avg=("Post_Mon_Avg", "mean"),
-                            Delta_Avg=("Avail_Delta_3D", "mean"),
-                        )
-                    )
-                    fig_imp = go.Figure()
-                    fig_imp.add_trace(go.Bar(
-                        x=grp_imp["Auto_3D_Status"], y=grp_imp["Pre_Avg"].round(2),
-                        name="Pre Weekly Avail (%)", marker_color="#F28E2B",
-                        text=grp_imp["Pre_Avg"].round(1), texttemplate="%{text:.1f}%", textposition="outside",
-                    ))
-                    fig_imp.add_trace(go.Bar(
-                        x=grp_imp["Auto_3D_Status"], y=grp_imp["Post_Avg"].round(2),
-                        name="Post 3D Mon Avail (%)", marker_color="#59A14F",
-                        text=grp_imp["Post_Avg"].round(1), texttemplate="%{text:.1f}%", textposition="outside",
-                    ))
-                    fig_imp.add_hline(y=95.0, line_dash="dash", line_color="#E15759", line_width=1.1)
-                    fig_imp.update_layout(
-                        barmode="group", height=230, margin=dict(l=8, r=8, t=24, b=8),
-                        xaxis=dict(title="", tickfont=dict(size=9)),
-                        yaxis=dict(title="Availability (%)", tickfont=dict(size=9), range=[0, 112]),
-                        legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, font=dict(size=8.5)),
-                        plot_bgcolor="white",
-                    )
-                    st.plotly_chart(fig_imp, use_container_width=True)
-
-                    top_imp_tbl = (
-                        impact_df.sort_values("Actual_Visit_Dt", ascending=False)
-                        [["Report_Week", "Site_ID_Key", "Site_Name", "Weekly_Avail_Avg", "Post_3D_Daily_Seq", "Post_Mon_Avg", "Auto_3D_Status", "Auto_3D_Action"]]
-                        .rename(columns={
-                            "Report_Week": "Week", "Site_ID_Key": "Site ID", "Site_Name": "Site Name",
-                            "Weekly_Avail_Avg": "Pre (%)", "Post_3D_Daily_Seq": "Daily 3D (D1|D2|D3)",
-                            "Post_Mon_Avg": "Avg 3D (%)", "Auto_3D_Status": "Status 3D", "Auto_3D_Action": "Action",
-                        })
-                    )
-                    st.dataframe(
-                        top_imp_tbl,
-                        use_container_width=True,
-                        hide_index=True,
-                        height=215,
-                        column_config={
-                            "Week": st.column_config.TextColumn("Week", width="small"),
-                            "Site ID": st.column_config.TextColumn("Site ID", width="small"),
-                            "Site Name": st.column_config.TextColumn("Site Name", width="medium"),
-                            "Pre (%)": st.column_config.NumberColumn("Pre (%)", format="%.1f%%", width="small"),
-                            "Daily 3D (D1|D2|D3)": st.column_config.TextColumn("Daily 3D", width="medium"),
-                            "Avg 3D (%)": st.column_config.NumberColumn("Avg 3D", format="%.1f%%", width="small"),
-                            "Status 3D": st.column_config.TextColumn("Status 3D", width="small"),
-                            "Action": st.column_config.TextColumn("Action", width="large"),
+                st.markdown("<div style='font-size:0.84rem;font-weight:700;margin-bottom:2px;'>📊 Komposisi Outcome: Visited vs Non-Visit (Auto Recovery vs NY Visit)</div>", unsafe_allow_html=True)
+                status_pie_df = pd.DataFrame({
+                    "Kategori": [
+                        "Visited — Resolved (3D >95%)",
+                        "Visited — NY Resolved (<95%)",
+                        "Visited — Monitoring (3D)",
+                        "Auto Recovery (No Visit)",
+                        "NY Visit (True Gap)",
+                    ],
+                    "Jumlah": [
+                        cnt_resolve,
+                        cnt_ny_resolve,
+                        cnt_monitoring,
+                        tot_auto_rec,
+                        tot_true_ny_visit,
+                    ],
+                })
+                status_pie_df = status_pie_df[status_pie_df["Jumlah"] > 0]
+                if not status_pie_df.empty:
+                    fig_vpie = px.pie(
+                        status_pie_df,
+                        names="Kategori",
+                        values="Jumlah",
+                        hole=0.45,
+                        color="Kategori",
+                        color_discrete_map={
+                            "Visited — Resolved (3D >95%)": "#16A34A",
+                            "Visited — NY Resolved (<95%)": "#DC2626",
+                            "Visited — Monitoring (3D)": "#D97706",
+                            "Auto Recovery (No Visit)": "#0284C7",
+                            "NY Visit (True Gap)": "#64748B",
                         },
                     )
+                    fig_vpie.update_traces(textinfo="value+percent", textfont_size=9.5)
+                    fig_vpie.update_layout(
+                        height=245, margin=dict(l=5, r=5, t=10, b=10),
+                        legend=dict(orientation="v", yanchor="middle", y=0.5, x=1.02, font=dict(size=8)),
+                    )
+                    st.plotly_chart(fig_vpie, use_container_width=True)
+                else:
+                    st.info("Belum ada data status visit pada filter terpilih.")
 
         st.markdown('<div id="visit-capture-end"></div>', unsafe_allow_html=True)
 
-        # EXPANDER: FULL DETAIL LOG & AUTO-ENRICHED EXPORT
-        with st.expander("📋 Lihat Full Log Regional Visit EOS (Auto-Evaluated 3D Daily KPI & Auto Recovery) & Download Data"):
-            disp_cols = [
-                "Report_Week", "Week_Start", "Week_End", "Entry_Type", "Ticket_Number",
-                "Site_ID", "Site_Name", "Provinsi", "Partner", "Category", "Problem_Category",
-                "Sub_RCA", "RCA", "Weekly_Avail_Avg", "Post_3D_Daily_Seq", "Post_Mon_Avg",
-                "Avail_Delta_3D", "Plan_Visit_Date", "Actual_Visit_Date", "Status_Visit",
-                "Visit_Record_Status", "Recovery_Type", "Auto_3D_Status", "Auto_3D_Action", "Remarks",
+        st.divider()
+        st.subheader("📋 Master Log Regional Visit & Evaluasi Post-Visit 3D (Auto Daily KPI)")
+
+        lg_c1, lg_c2, lg_c3 = st.columns([1.3, 1.3, 1.0])
+        with lg_c1:
+            rec_filter = st.multiselect(
+                "Filter Tipe Outcome / Recovery:",
+                [
+                    "Visited — Resolved",
+                    "Visited — NY Resolved",
+                    "Visited — Monitoring",
+                    "Visited — No KPI Data",
+                    "Auto Recovery (No Visit)",
+                    "NY Visit (True Gap)",
+                ],
+                default=[
+                    "Visited — Resolved",
+                    "Visited — NY Resolved",
+                    "Visited — Monitoring",
+                    "Auto Recovery (No Visit)",
+                    "NY Visit (True Gap)",
+                ],
+                key="vis_rec_status_filter",
+            )
+        with lg_c2:
+            sla_filter = st.multiselect(
+                "Filter Auto 3D Status:",
+                ["Resolved", "NY Resolved", "Monitoring", "Auto Recovery", "NY Visit", "No KPI Data"],
+                default=["Resolved", "NY Resolved", "Monitoring", "Auto Recovery", "NY Visit", "No KPI Data"],
+                key="vis_sla_status_filter",
+            )
+        with lg_c3:
+            search_site_vis = st.text_input("🔍 Cari Site ID / Nama Site:", placeholder="Contoh: KLB00111...", key="vis_site_search")
+
+        tbl_df = v_base.copy()
+        if rec_filter:
+            tbl_df = tbl_df[tbl_df["Recovery_Type"].isin(rec_filter)]
+        if sla_filter:
+            tbl_df = tbl_df[tbl_df["Auto_3D_Status"].isin(sla_filter)]
+        if search_site_vis.strip():
+            q_s = search_site_vis.strip().upper()
+            tbl_df = tbl_df[
+                tbl_df["Site_ID_Key"].str.contains(q_s, na=False)
+                | tbl_df["Site_Name"].astype(str).str.upper().str.contains(q_s, na=False)
             ]
-            avail_disp = [c for c in disp_cols if c in v_need_df.columns]
-            st.dataframe(v_need_df[avail_disp], use_container_width=True, hide_index=True)
 
-            dl_v1, dl_v2 = st.columns(2)
-            with dl_v1:
-                st.download_button(
-                    f"📥 Download Filtered Visit Log CSV ({len(v_need_df)} Rows)",
-                    data=v_need_df[avail_disp].to_csv(index=False).encode("utf-8"),
-                    file_name=f"Regional_Visit_EOS_{v_tag}.csv",
-                    mime="text/csv",
-                    key="dl_visit_csv",
-                )
-            with dl_v2:
-                buf_xlsx = io.BytesIO()
-                with pd.ExcelWriter(buf_xlsx, engine="openpyxl") as writer:
-                    visit_df[avail_disp].to_excel(writer, sheet_name="EOS_Master_Log_Enriched", index=False)
-                st.download_button(
-                    "📥 Download Master Visit Excel (Auto-Evaluated 3D KPI)",
-                    data=buf_xlsx.getvalue(),
-                    file_name="Master_Regional_Visit_Enriched.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    key="dl_visit_xlsx",
-                )
-
-
-# =========================================================
-# TAB 5: DATA VSAT MONITORING
-# =========================================================
-with tab_vsat:
-    if raw_vsat_df.empty:
-        st.warning(
-            f"Data VSAT belum ditemukan di folder **`{VSAT_DATA_FOLDER}/`** (contoh: `2026_11_November_Daily_VSAT.csv`). "
-            f"Silakan buat folder `{VSAT_DATA_FOLDER}/` dan masukkan file CSV VSAT harian."
-        )
-    else:
-        v_years = sorted(raw_vsat_df["Year"].dropna().unique().astype(int).tolist())
-        v_df_y = raw_vsat_df[raw_vsat_df["Year"].isin(selected_years)] if selected_years else raw_vsat_df
-        if v_df_y.empty:
-            v_df_y = raw_vsat_df
-
-        v_months_sorted = (
-            v_df_y[["Month_Sort", "Month_Label"]]
-            .dropna().drop_duplicates().sort_values("Month_Sort", ascending=False)["Month_Label"]
-            .astype(str).tolist()
-        )
-        v_provs_sorted = sorted([p for p in v_df_y["Provinsi"].dropna().astype(str).unique() if p != "-"])
-        v_brands_sorted = sorted([b for b in v_df_y["Satellite/MW Brand"].dropna().astype(str).unique() if b != "-"])
-
-        with st.container(border=True):
-            vf_c1, vf_c2, vf_c3, vf_c4 = st.columns([1.25, 1.25, 1.15, 0.72])
-            with vf_c1:
-                vsat_months = st.multiselect("📅 Bulan VSAT:", v_months_sorted, default=v_months_sorted, key="vsat_month_sel")
-            with vf_c2:
-                vsat_provs = st.multiselect("🗺️ Provinsi VSAT:", v_provs_sorted, default=v_provs_sorted, key="vsat_prov_sel")
-            with vf_c3:
-                vsat_brands = st.multiselect("🛰️ Satellite Brand:", v_brands_sorted, default=v_brands_sorted, key="vsat_brand_sel")
-            with vf_c4:
-                render_capture_button("VSAT_KPI_Report", "VSAT_Monitor", "vsat-capture-start", "vsat-capture-end")
-
-        vsat_base = v_df_y[
-            v_df_y["Month_Label"].astype(str).isin(vsat_months)
-            & v_df_y["Provinsi"].astype(str).isin(vsat_provs)
-            & v_df_y["Satellite/MW Brand"].astype(str).isin(vsat_brands)
+        display_cols = [
+            c for c in [
+                "Report_Week", "Site_ID", "Site_Name", "Provinsi", "Problem_Category",
+                "Sub_RCA", "Weekly_Avail_Avg", "Post_3D_Daily_Seq", "Post_Mon_Avg", "Avail_Delta_3D",
+                "Plan_Visit_Date", "Actual_Visit_Date", "Recovery_Type", "Auto_3D_Status", "Auto_3D_Action",
+            ] if c in tbl_df.columns
         ]
-        if vsat_base.empty:
-            st.warning("Tidak ada data VSAT yang sesuai dengan filter di atas.")
-            st.stop()
 
-        v_min_d = vsat_base["Date_Parsed"].min().date()
-        v_max_d = vsat_base["Date_Parsed"].max().date()
-        v_site_meta = (
-            vsat_base[["ID Site", "ID Site Opsel", "Nama Site", "Provinsi", "Kab/Kota", "Satellite/MW Brand", "Penyedia Transmisi"]]
-            .drop_duplicates(subset=["ID Site"])
-            .astype(str)
-        )
-
-        with st.container(border=True):
-            vs1, vs2, vs3, vs4 = st.columns([1.10, 0.95, 1.45, 0.85])
-            with vs1:
-                v_date_range = st.date_input(
-                    "📅 Tanggal Grafik VSAT:",
-                    value=(v_min_d, v_max_d),
-                    min_value=v_min_d,
-                    max_value=v_max_d,
-                    key="vsat_date_range",
-                )
-            with vs2:
-                v_filter_mode = st.selectbox(
-                    "🎛️ Mode Filter Site:",
-                    ["Single Value", "Multiple Values (Custom List)"],
-                    index=0,
-                    key="vsat_filter_mode_sel",
-                )
-
-            v_site_opts = ["ALL SITES (Aggregate Terfilter)"] + sorted(
-                (v_site_meta["ID Site"] + " | " + v_site_meta["ID Site Opsel"] + " - " + v_site_meta["Nama Site"]).tolist()
+        dl_v1, dl_v2 = st.columns([3.2, 1.0])
+        with dl_v1:
+            st.caption(
+                f"Menampilkan **{len(tbl_df):,}** baris log visit | "
+                f"**Resolved** = Visited 3D berturut-turut > 95% | **NY Resolved** = Visited 3D berturut-turut < 95% | "
+                f"**Auto Recovery** = Tidak ter-visit namun pulih > 95% | **NY Visit** = Belum ter-visit & masih < 95%."
             )
-            if v_filter_mode == "Single Value":
-                with vs3:
-                    v_sel_site_lbl = st.selectbox("🎯 Pilih Site ID VSAT:", v_site_opts, index=0, key="vsat_site_sel")
-                v_custom_raw = ""
-            else:
-                with vs3:
-                    v_custom_raw = st.text_area(
-                        "📋 Paste Custom Sitelist VSAT (Site ID / Opsel ID):",
-                        height=74,
-                        placeholder="Contoh:\nKLB00111, KLB00112",
-                        key="vsat_custom_sitelist",
-                    )
-                v_sel_site_lbl = "ALL SITES (Aggregate Terfilter)"
-
-            with vs4:
-                v_gran = st.selectbox("🗓️ Kategori Axis:", ["Day", "Week", "Month", "Year"], index=0, key="vsat_gran_sel")
-
-        if isinstance(v_date_range, (tuple, list)) and len(v_date_range) == 2:
-            vd_s, vd_e = v_date_range[0], v_date_range[1]
-        elif isinstance(v_date_range, (tuple, list)) and len(v_date_range) == 1:
-            vd_s = vd_e = v_date_range[0]
-        else:
-            vd_s = vd_e = v_date_range
-
-        v_dt_df = vsat_base[(vsat_base["Date_Parsed"].dt.date >= vd_s) & (vsat_base["Date_Parsed"].dt.date <= vd_e)]
-        if v_dt_df.empty:
-            st.warning("Tidak ada data VSAT pada rentang tanggal yang dipilih.")
-            st.stop()
-
-        v_period_str = f"{vd_s.strftime('%d %b %Y')} – {vd_e.strftime('%d %b %Y')}"
-        if v_filter_mode == "Multiple Values (Custom List)":
-            import re
-            raw_toks = [t.strip().upper() for t in re.split(r"[,;\n\r\t|]+", str(v_custom_raw)) if t.strip()]
-            exp_toks = []
-            for tk in raw_toks:
-                exp_toks.extend([x.strip() for x in tk.split() if x.strip()])
-            valid_vsids = set(v_site_meta["ID Site"].astype(str).str.strip().str.upper().tolist())
-            v_ops_map = {
-                str(r["ID Site Opsel"]).strip().upper(): str(r["ID Site"]).strip().upper()
-                for _, r in v_site_meta.iterrows()
-                if str(r["ID Site Opsel"]).strip().upper() not in ("", "-")
-            }
-            m_sids = []
-            for tk in exp_toks:
-                if tk in valid_vsids and tk not in m_sids:
-                    m_sids.append(tk)
-                elif tk in v_ops_map and v_ops_map[tk] not in m_sids:
-                    m_sids.append(v_ops_map[tk])
-            if not exp_toks:
-                st.info("Silakan paste daftar Site ID VSAT pada kolom **Paste Custom Sitelist VSAT**.")
-                st.stop()
-            if not m_sids:
-                st.warning("Tidak ada Site ID VSAT yang cocok pada filter aktif.")
-                st.stop()
-            v_scope_df = v_dt_df[v_dt_df["ID Site"].astype(str).str.strip().str.upper().isin(m_sids)]
-            v_suffix = f"Custom_{len(m_sids)}_Sites"
-            v_scope_title = f"Custom Sitelist VSAT ({len(m_sids)} Site) — {v_period_str}"
-            v_banner_meta = f"Mode: <b>Multiple Values (Custom List — {len(m_sids)} Site)</b> &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
-        elif v_sel_site_lbl == "ALL SITES (Aggregate Terfilter)":
-            v_scope_df = v_dt_df
-            v_suffix = "ALL SITES"
-            v_scope_title = f"Agregat {v_scope_df['ID Site'].nunique()} Site VSAT Terfilter ({v_period_str})"
-            v_banner_meta = f"Scope: <b>ALL SITES ({v_scope_df['ID Site'].nunique()} Site VSAT)</b> &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
-        else:
-            v_sid = v_sel_site_lbl.split(" | ")[0].strip()
-            v_scope_df = v_dt_df[v_dt_df["ID Site"].astype(str) == v_sid]
-            v_suffix = v_sid
-            v_mrow = v_site_meta[v_site_meta["ID Site"] == v_sid].iloc[0]
-            v_scope_title = f"{v_mrow['ID Site']} ({v_mrow['ID Site Opsel']}) — {v_mrow['Nama Site']} | {v_mrow['Kab/Kota']}, {v_mrow['Provinsi']} | {v_mrow['Satellite/MW Brand']}"
-            v_banner_meta = f"Site: <b>{html.escape(v_mrow['ID Site'])} — {html.escape(v_mrow['Nama Site'])}</b> &nbsp;|&nbsp; {html.escape(v_mrow['Satellite/MW Brand'])} &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
-
-        if v_scope_df.empty:
-            st.warning("Tidak ada data VSAT untuk pilihan site tersebut pada rentang tanggal ini.")
-            st.stop()
-
-        st.markdown('<div id="vsat-capture-start"></div>', unsafe_allow_html=True)
-        st.markdown(render_collab_banner("DATA VSAT / SATELITE KPI MONITORING — PAKET 6", v_banner_meta), unsafe_allow_html=True)
-        st.info(f"**Scope Grafik VSAT:** {v_scope_title}")
-
-        # Summary KPI cards using Num/Denum weighted average with fallback to raw column
-        def _calc_vsat_metric(df_sub: pd.DataFrame, raw_col: str, num_col: str, den_col: str) -> float:
-            if num_col in df_sub.columns and den_col in df_sub.columns:
-                den_sum = float(df_sub[den_col].sum(skipna=True))
-                if den_sum > 0:
-                    return float(df_sub[num_col].sum(skipna=True)) / den_sum
-            if raw_col in df_sub.columns:
-                return float(df_sub[raw_col].mean(skipna=True))
-            return float("nan")
-
-        vk_cols = st.columns(6)
-        for kw, (kpi_lbl, raw_c, num_c, den_c, unit_s, _, fmt_s) in zip(vk_cols, VSAT_KPI_SPECS):
-            val_m = _calc_vsat_metric(v_scope_df, raw_c, num_c, den_c)
-            disp_m = f"{val_m:{fmt_s.lstrip('.')}} {unit_s}" if pd.notna(val_m) else "N/A"
-            kw.metric(f"{kpi_lbl.split(' (')[0]} ({unit_s})", disp_m)
-
-        st.markdown("")
-
-        if v_gran == "Day":
-            vt_sort = v_scope_df["Date_Parsed"].dt.floor("D")
-            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
-        elif v_gran == "Week":
-            _, vt_sort, _, vt_label = build_sun_sat_week_cols(v_scope_df["Date_Parsed"])
-        elif v_gran == "Month":
-            vt_sort = v_scope_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
-            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%b %Y")
-        else:
-            vt_sort = v_scope_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
-            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%Y")
-
-        vts_tmp = pd.DataFrame({"Time_Sort": vt_sort, "Time_Label": vt_label})
-        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
-            if num_c in v_scope_df.columns and den_c in v_scope_df.columns:
-                vts_tmp[f"{num_c}__s"] = v_scope_df[num_c]
-                vts_tmp[f"{den_c}__s"] = v_scope_df[den_c]
-            vts_tmp[f"{raw_c}__m"] = v_scope_df[raw_c]
-
-        agg_spec = {}
-        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
-            if f"{num_c}__s" in vts_tmp.columns and f"{den_c}__s" in vts_tmp.columns:
-                agg_spec[f"{num_c}__s"] = (f"{num_c}__s", "sum")
-                agg_spec[f"{den_c}__s"] = (f"{den_c}__s", "sum")
-            agg_spec[f"{raw_c}__m"] = (f"{raw_c}__m", "mean")
-
-        vts_df = vts_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True).agg(**agg_spec).sort_values("Time_Sort")
-        del vts_tmp
-
-        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
-            if f"{num_c}__s" in vts_df.columns and f"{den_c}__s" in vts_df.columns:
-                denom_safe = vts_df[f"{den_c}__s"].replace(0, nan_val)
-                vts_df[raw_c] = (vts_df[f"{num_c}__s"] / denom_safe).fillna(vts_df[f"{raw_c}__m"]).round(3)
-            else:
-                vts_df[raw_c] = vts_df[f"{raw_c}__m"].round(3)
-
-        def _render_vsat_chart(df_p, y_col, header_title, unit_str, y_fmt=".2f"):
-            fig_v = go.Figure()
-            fig_v.add_trace(
-                go.Scatter(
-                    x=df_p["Time_Label"],
-                    y=df_p[y_col],
-                    mode="lines+markers" if len(df_p) <= 35 else "lines",
-                    line=dict(color="#1B3281", width=2.2),
-                    marker=dict(size=5, color="#F37021"),
-                    connectgaps=True,
-                    hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}} {unit_str}</b><extra></extra>",
-                )
+        with dl_v2:
+            st.download_button(
+                f"📥 Download Log Visit CSV ({len(tbl_df):,})",
+                data=tbl_df[display_cols].to_csv(index=False).encode("utf-8"),
+                file_name=f"Regional_Visit_EOS_Log_{v_tag}.csv",
+                mime="text/csv",
+                key="dl_visit_log_csv",
             )
-            fig_v.update_layout(
-                title=dict(text=header_title, font=dict(size=13, color="#1E293B"), x=0.5, xanchor="center"),
-                height=250,
-                margin=dict(l=35, r=15, t=36, b=45),
-                plot_bgcolor="#FFFFFF",
-                paper_bgcolor="#FFFFFF",
-                xaxis=dict(
-                    title="",
-                    tickangle=-90 if len(df_p) > 15 else (-35 if len(df_p) > 6 else 0),
-                    tickfont=dict(size=9, color="#64748B"),
-                    showgrid=False,
-                ),
-                yaxis=dict(title=unit_str, tickfont=dict(size=10, color="#64748B"), gridcolor="#F1F5F9"),
-                showlegend=False,
-            )
-            with st.container(border=True):
-                st.plotly_chart(fig_v, use_container_width=True)
 
-        vsat_chart_cards = [
-            ("Transport DL (kbps)", f"Transport Usage DL (kbps) — {v_suffix}", "kbps", ".2f"),
-            ("Transport UL (kbps)", f"Transport Usage UL (kbps) — {v_suffix}", "kbps", ".2f"),
-            ("Signal Quality Factor (dB)", f"Signal Quality Factor (dB) — {v_suffix}", "dB", ".2f"),
-            ("Stream Error Rate (%)", f"Stream Error Rate (%) — {v_suffix}", "%", ".3f"),
-            ("Es/No (dB)", f"Es/No (dB) — {v_suffix}", "dB", ".2f"),
-            ("Ping (ms)", f"Ping (ms) — {v_suffix}", "ms", ".2f"),
-        ]
-        for r_start in range(0, 6, 3):
-            r_cols = st.columns(3)
-            for cw, (y_c, h_txt, u_str, y_f) in zip(r_cols, vsat_chart_cards[r_start:r_start + 3]):
-                with cw:
-                    _render_vsat_chart(vts_df, y_c, h_txt, u_str, y_f)
-
-        st.markdown('<div id="vsat-capture-end"></div>', unsafe_allow_html=True)
-        del vts_df
-        gc.collect()
+        st.dataframe(tbl_df[display_cols], use_container_width=True, hide_index=True, height=380)

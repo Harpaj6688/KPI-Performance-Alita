@@ -2222,7 +2222,6 @@ with tab_vsat:
             f"Silakan buat folder `{VSAT_DATA_FOLDER}/` dan masukkan file CSV VSAT harian."
         )
     else:
-        # Sinkronisasi penuh dengan Filter Operasional Global (Tahun, Bulan, Provinsi, Kab/Kota, Brand, Status, Kahar)
         v_mask = pd.Series(True, index=raw_vsat_df.index)
         if selected_years:
             v_mask &= raw_vsat_df["Year"].isin(selected_years)
@@ -2252,7 +2251,6 @@ with tab_vsat:
             .astype(str)
         )
 
-        # Bar Kontrol VSAT (Tanpa dropdown Bulan/Provinsi/Brand terpisah, Capture Report tetap tersedia)
         with st.container(border=True):
             vs1, vs2, vs3, vs4, vs5 = st.columns([1.05, 0.95, 1.45, 0.85, 0.72])
             with vs1:
@@ -2354,32 +2352,31 @@ with tab_vsat:
         st.markdown(render_collab_banner("DATA VSAT / SATELITE KPI MONITORING — PAKET 6", v_banner_meta), unsafe_allow_html=True)
         st.info(f"**Scope Grafik VSAT:** {v_scope_title}")
 
-        def _calc_vsat_metric(df_sub: pd.DataFrame, raw_col: str, num_col: str, den_col: str) -> float:
-            if num_col in df_sub.columns and den_col in df_sub.columns:
-                den_sum = float(df_sub[den_col].sum(skipna=True))
-                if den_sum > 0:
-                    return float(df_sub[num_col].sum(skipna=True)) / den_sum
-            if raw_col in df_sub.columns:
-                return float(df_sub[raw_col].mean(skipna=True))
-            return float("nan")
-
-        vk_cols = st.columns(6)
-        for kw, (kpi_lbl, raw_c, num_c, den_c, unit_s, _, fmt_s) in zip(vk_cols, VSAT_KPI_SPECS):
-            val_m = _calc_vsat_metric(v_scope_df, raw_c, num_c, den_c)
-            disp_m = f"{val_m:{fmt_s.lstrip('.')}} {unit_s}" if pd.notna(val_m) else "N/A"
-            kw.metric(f"{kpi_lbl.split(' (')[0]} ({unit_s})", disp_m)
-
-        st.markdown("")
-
+        # 1. Buat kerangka tanggal/periode penuh dari vd_s sampai vd_e agar data kosong (NaN) tetap masuk sebagai 0.0
+        full_days_series = pd.Series(pd.date_range(pd.to_datetime(vd_s), pd.to_datetime(vd_e), freq="D"))
         if v_gran == "Day":
+            scaffold_df = pd.DataFrame({
+                "Time_Sort": full_days_series.dt.floor("D"),
+                "Time_Label": full_days_series.dt.strftime("%m/%d/%Y"),
+            }).drop_duplicates().sort_values("Time_Sort")
             vt_sort = v_scope_df["Date_Parsed"].dt.floor("D")
             vt_label = v_scope_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
         elif v_gran == "Week":
+            _, sc_sort, _, sc_label = build_sun_sat_week_cols(full_days_series)
+            scaffold_df = pd.DataFrame({"Time_Sort": sc_sort, "Time_Label": sc_label}).drop_duplicates().sort_values("Time_Sort")
             _, vt_sort, _, vt_label = build_sun_sat_week_cols(v_scope_df["Date_Parsed"])
         elif v_gran == "Month":
+            scaffold_df = pd.DataFrame({
+                "Time_Sort": full_days_series.dt.to_period("M").dt.to_timestamp(),
+                "Time_Label": full_days_series.dt.strftime("%b %Y"),
+            }).drop_duplicates().sort_values("Time_Sort")
             vt_sort = v_scope_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
             vt_label = v_scope_df["Date_Parsed"].dt.strftime("%b %Y")
         else:
+            scaffold_df = pd.DataFrame({
+                "Time_Sort": full_days_series.dt.to_period("Y").dt.to_timestamp(),
+                "Time_Label": full_days_series.dt.strftime("%Y"),
+            }).drop_duplicates().sort_values("Time_Sort")
             vt_sort = v_scope_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
             vt_label = v_scope_df["Date_Parsed"].dt.strftime("%Y")
 
@@ -2397,15 +2394,27 @@ with tab_vsat:
                 agg_spec[f"{den_c}__s"] = (f"{den_c}__s", "sum")
             agg_spec[f"{raw_c}__m"] = (f"{raw_c}__m", "mean")
 
-        vts_df = vts_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True).agg(**agg_spec).sort_values("Time_Sort")
+        vts_agg = vts_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True).agg(**agg_spec)
         del vts_tmp
+
+        vts_df = pd.merge(scaffold_df, vts_agg, on=["Time_Sort", "Time_Label"], how="left").sort_values("Time_Sort")
+        del vts_agg
 
         for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
             if f"{num_c}__s" in vts_df.columns and f"{den_c}__s" in vts_df.columns:
                 denom_safe = vts_df[f"{den_c}__s"].replace(0, nan_val)
-                vts_df[raw_c] = (vts_df[f"{num_c}__s"] / denom_safe).fillna(vts_df[f"{raw_c}__m"]).round(3)
+                vts_df[raw_c] = (vts_df[f"{num_c}__s"] / denom_safe).fillna(vts_df[f"{raw_c}__m"]).fillna(0.0).round(3)
             else:
-                vts_df[raw_c] = vts_df[f"{raw_c}__m"].round(3)
+                vts_df[raw_c] = vts_df[f"{raw_c}__m"].fillna(0.0).round(3)
+
+        # Scoreboard VSAT dihitung dari seluruh rentang tanggal (hari kosong terhitung 0)
+        vk_cols = st.columns(6)
+        for kw, (kpi_lbl, raw_c, _, _, unit_s, _, fmt_s) in zip(vk_cols, VSAT_KPI_SPECS):
+            val_m = float(vts_df[raw_c].mean()) if not vts_df.empty else 0.0
+            disp_m = f"{val_m:{fmt_s.lstrip('.')}} {unit_s}"
+            kw.metric(f"{kpi_lbl.split(' (')[0]} ({unit_s})", disp_m)
+
+        st.markdown("")
 
         def _render_vsat_chart(df_p, y_col, header_title, unit_str, y_fmt=".2f"):
             fig_v = go.Figure()
@@ -2416,7 +2425,7 @@ with tab_vsat:
                     mode="lines+markers" if len(df_p) <= 35 else "lines",
                     line=dict(color="#1B3281", width=2.2),
                     marker=dict(size=5, color="#F37021"),
-                    connectgaps=True,
+                    connectgaps=False,
                     hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}} {unit_str}</b><extra></extra>",
                 )
             )
@@ -2427,18 +2436,23 @@ with tab_vsat:
                 plot_bgcolor="#FFFFFF",
                 paper_bgcolor="#FFFFFF",
                 xaxis=dict(
+                    type="category",
                     title="",
                     tickangle=-90 if len(df_p) > 15 else (-35 if len(df_p) > 6 else 0),
                     tickfont=dict(size=9, color="#64748B"),
                     showgrid=False,
                 ),
-                yaxis=dict(title=unit_str, tickfont=dict(size=10, color="#64748B"), gridcolor="#F1F5F9"),
+                yaxis=dict(
+                    title=unit_str,
+                    rangemode="tozero",
+                    tickfont=dict(size=10, color="#64748B"),
+                    gridcolor="#F1F5F9",
+                ),
                 showlegend=False,
             )
             with st.container(border=True):
                 st.plotly_chart(fig_v, use_container_width=True)
 
-        # Capture Report VSAT hanya menangkap 6 KPI Chart saja
         st.markdown('<div id="vsat-capture-start"></div>', unsafe_allow_html=True)
 
         vsat_chart_cards = [
@@ -2456,7 +2470,150 @@ with tab_vsat:
                     _render_vsat_chart(vts_df, y_c, h_txt, u_str, y_f)
 
         st.markdown('<div id="vsat-capture-end"></div>', unsafe_allow_html=True)
-        del vts_df
+
+        # 2. TOP 10 & WORST 10 RANKING DI DALAM TAB VSAT
+        st.divider()
+        st.subheader("🏅 VSAT Site Performance Ranking (Top 10 & Worst 10)")
+
+        vrk1, vrk2, vrk3 = st.columns([1.2, 1.0, 1.4])
+        vsat_metric_labels = [spec[0] for spec in VSAT_KPI_SPECS]
+        vsat_metric_lookup = {spec[0]: spec for spec in VSAT_KPI_SPECS}
+
+        with vrk1:
+            sel_v_rank_lbl = st.selectbox(
+                "📊 Pilih Metrik Ranking VSAT:",
+                vsat_metric_labels,
+                index=0,
+                key="vsat_rank_metric_sel",
+            )
+        with vrk2:
+            v_rank_period_type = st.selectbox(
+                "⏱️ Periode Ranking VSAT:",
+                ["Day", "Week", "Month", "Year"],
+                index=2,
+                key="vsat_rank_period_type_sel",
+            )
+
+        if v_rank_period_type == "Day":
+            vp_sort = vsat_base["Date_Parsed"].dt.floor("D")
+            vp_label = vsat_base["Date_Parsed"].dt.strftime("%d %b %Y")
+        elif v_rank_period_type == "Week":
+            vp_sort = vsat_base["Week_Sort"]
+            vp_label = vsat_base["Week_Label"].astype(str)
+        elif v_rank_period_type == "Month":
+            vp_sort = vsat_base["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
+            vp_label = vsat_base["Date_Parsed"].dt.strftime("%b %Y")
+        else:
+            vp_sort = vsat_base["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
+            vp_label = vsat_base["Date_Parsed"].dt.strftime("%Y")
+
+        v_period_opts = (
+            pd.DataFrame({"P_Sort": vp_sort, "P_Label": vp_label})
+            .dropna()
+            .drop_duplicates()
+            .sort_values("P_Sort", ascending=False)["P_Label"]
+            .tolist()
+        )
+        with vrk3:
+            sel_v_rank_period = st.selectbox(
+                f"📅 Pilih Periode ({v_rank_period_type}):",
+                v_period_opts,
+                index=0,
+                key="vsat_rank_period_val",
+            )
+
+        v_rank_df = vsat_base[vp_label == sel_v_rank_period].copy()
+        _, rk_raw_c, rk_num_c, rk_den_c, rk_unit, _, rk_fmt = vsat_metric_lookup[sel_v_rank_lbl]
+
+        # Total hari aktif pada periode terpilih (agar site dengan hari kosong tetap terhitung 0)
+        rk_min_dt = v_rank_df["Date_Parsed"].min().floor("D")
+        rk_max_dt = v_rank_df["Date_Parsed"].max().floor("D")
+        total_rk_days = max(int((rk_max_dt - rk_min_dt).days) + 1, 1)
+
+        v_rank_df["Date_Floor"] = v_rank_df["Date_Parsed"].dt.floor("D")
+        if rk_num_c in v_rank_df.columns and rk_den_c in v_rank_df.columns:
+            daily_site_v = (
+                v_rank_df.groupby(["ID Site", "Nama Site", "Provinsi", "Date_Floor"], as_index=False, observed=True)
+                .agg(num=(rk_num_c, "sum"), den=(rk_den_c, "sum"), raw=(rk_raw_c, "mean"))
+            )
+            daily_site_v["Daily_Val"] = (
+                (daily_site_v["num"] / daily_site_v["den"].replace(0, nan_val))
+                .fillna(daily_site_v["raw"])
+                .fillna(0.0)
+            )
+        else:
+            daily_site_v = (
+                v_rank_df.groupby(["ID Site", "Nama Site", "Provinsi", "Date_Floor"], as_index=False, observed=True)
+                .agg(raw=(rk_raw_c, "mean"))
+            )
+            daily_site_v["Daily_Val"] = daily_site_v["raw"].fillna(0.0)
+
+        v_site_rank_sum = (
+            daily_site_v.groupby(["ID Site", "Nama Site", "Provinsi"], as_index=False, observed=True)
+            .agg(Total_Val=("Daily_Val", "sum"), Active_Days=("Date_Floor", "nunique"))
+        )
+        v_site_rank_sum["Metric_Val"] = (v_site_rank_sum["Total_Val"] / total_rk_days).round(3)
+        v_site_rank_sum["Label"] = (
+            v_site_rank_sum["ID Site"].astype(str) + " (" + v_site_rank_sum["Nama Site"].astype(str).str[:14] + ")"
+        )
+
+        # Untuk Stream Error Rate (%) dan Ping (ms), nilai terkecil adalah performa terbaik
+        lower_is_better = sel_v_rank_lbl in ("Stream Error Rate (%)", "Ping (ms)")
+        if lower_is_better:
+            v_top10 = v_site_rank_sum.nsmallest(10, "Metric_Val")
+            v_worst10 = v_site_rank_sum.nlargest(10, "Metric_Val")
+        else:
+            v_top10 = v_site_rank_sum.nlargest(10, "Metric_Val")
+            v_worst10 = v_site_rank_sum.nsmallest(10, "Metric_Val")
+
+        v_bar_fmt = "%{text:,.3f}" if rk_fmt == ".3f" else "%{text:,.2f}"
+        vrk_left, vrk_right = st.columns(2)
+
+        with vrk_left:
+            st.markdown(f"**🏆 Top 10 VSAT Sites — {sel_v_rank_lbl} ({sel_v_rank_period})**")
+            fig_v_top10 = px.bar(
+                v_top10,
+                x="Label",
+                y="Metric_Val",
+                text="Metric_Val",
+                color_discrete_sequence=["#1B3281"],
+                hover_data={"Provinsi": True, "Active_Days": True},
+            )
+            fig_v_top10.update_traces(texttemplate=v_bar_fmt, textposition="outside")
+            fig_v_top10.update_layout(
+                height=380,
+                margin=dict(l=10, r=10, t=30, b=10),
+                xaxis_title="",
+                yaxis_title=sel_v_rank_lbl,
+                xaxis_tickangle=-90,
+                xaxis_tickfont=dict(size=9.5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(fig_v_top10, use_container_width=True)
+
+        with vrk_right:
+            st.markdown(f"**📉 Worst 10 VSAT Sites — {sel_v_rank_lbl} ({sel_v_rank_period})**")
+            fig_v_worst10 = px.bar(
+                v_worst10,
+                x="Label",
+                y="Metric_Val",
+                text="Metric_Val",
+                color_discrete_sequence=["#E15759"],
+                hover_data={"Provinsi": True, "Active_Days": True},
+            )
+            fig_v_worst10.update_traces(texttemplate=v_bar_fmt, textposition="outside")
+            fig_v_worst10.update_layout(
+                height=380,
+                margin=dict(l=10, r=10, t=30, b=10),
+                xaxis_title="",
+                yaxis_title=sel_v_rank_lbl,
+                xaxis_tickangle=-90,
+                xaxis_tickfont=dict(size=9.5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(fig_v_worst10, use_container_width=True)
+
+        del vts_df, daily_site_v, v_site_rank_sum
         gc.collect()
 
 

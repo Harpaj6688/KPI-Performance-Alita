@@ -922,7 +922,7 @@ def precompute_rf_geometry_map(eng_df: pd.DataFrame) -> dict[str, dict]:
                     b_back = (b_to + 180.0) % 360.0
                     target_hits = any(angular_diff_deg(az, b_to) <= (hbw / 2.0) for az in az_list)
                     nbr_azs = parse_slash_floats(nr.get("Azimuth", 0), 0.0)
-                    nbr_hbw = float(nr["Horizontal Beam"]) if pd.notna(nr["Horizontal Beam")) else 118.0
+                    nbr_hbw = float(nr["Horizontal Beam"]) if pd.notna(nr["Horizontal Beam"]) else 118.0
                     nbr_hits_back = any(angular_diff_deg(naz, b_back) <= (nbr_hbw / 2.0) for naz in nbr_azs)
                     if target_hits or nbr_hits_back:
                         overlapping_nbrs.append({

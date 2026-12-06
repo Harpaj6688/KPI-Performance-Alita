@@ -684,6 +684,94 @@ def load_all_kpi_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
     return full_df
 
 
+VSAT_DATA_FOLDER = "Data_VSAT"
+VSAT_KPI_SPECS = [
+    ("Transport Usage DL (kbps)", "Transport DL (kbps)", "Transport DL Num", "Transport DL Denum", "kbps", "line", ".2f"),
+    ("Transport Usage UL (kbps)", "Transport UL (kbps)", "Transport UL Num", "Transport UL Denum", "kbps", "line", ".2f"),
+    ("Signal Quality Factor (dB)", "Signal Quality Factor (dB)", "Signal Quality Factor Num", "Signal Quality Factor Denum", "dB", "line", ".2f"),
+    ("Stream Error Rate (%)", "Stream Error Rate (%)", "Stream Error Rate Num", "Stream Error Rate Denum", "%", "line", ".3f"),
+    ("Es/No (dB)", "Es/No (dB)", "Es/No Num", "Es/No Denum", "dB", "line", ".2f"),
+    ("Ping (ms)", "Ping (ms)", "Ping Num", "Ping Denum", "ms", "line", ".2f"),
+]
+VSAT_CAT_COLS = [
+    "ID Site", "ID Site Opsel", "Nama Site", "Provinsi", "Kab/Kota",
+    "Status", "Status Kahar", "Satellite/MW Brand", "Penyedia Transmisi", "Spotbeam/POI",
+    "Month_Label", "Week_Short", "Week_Label",
+]
+
+
+def discover_vsat_files() -> list[str]:
+    files = []
+    for pat in [f"{VSAT_DATA_FOLDER}/*.csv", "data_vsat/*.csv", "*VSAT*.csv"]:
+        for f in glob.glob(pat):
+            norm = f.replace("\\", "/")
+            if not norm.startswith("Data_KPI/") and norm not in files:
+                files.append(norm)
+    return sorted(files)
+
+
+@st.cache_data(show_spinner=False, max_entries=1)
+def load_all_vsat_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
+    if not file_sig:
+        return pd.DataFrame()
+
+    needed_cols = {
+        "Local Date", "ID Site", "Site ID", "ID Site Opsel", "Site ID Opsel",
+        "Nama Site", "Site Name", "Provinsi", "Kab/Kota", "Status", "Status Kahar",
+        "Satellite/MW Brand", "Penyedia Transmisi", "Spotbeam/POI",
+    }
+    for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+        needed_cols.update({raw_c, num_c, den_c})
+
+    dfs = []
+    for filepath, _ in file_sig:
+        sep = _detect_sep(filepath)
+        df = pd.read_csv(
+            filepath,
+            sep=sep,
+            usecols=lambda c: c.strip() in needed_cols,
+            low_memory=True,
+        )
+        df.columns = [c.strip() for c in df.columns]
+        if "ID Site" not in df.columns and "Site ID" in df.columns:
+            df["ID Site"] = df["Site ID"]
+        if "ID Site Opsel" not in df.columns and "Site ID Opsel" in df.columns:
+            df["ID Site Opsel"] = df["Site ID Opsel"]
+        if "Nama Site" not in df.columns and "Site Name" in df.columns:
+            df["Nama Site"] = df["Site Name"]
+        for extra_cat in ["Satellite/MW Brand", "Penyedia Transmisi", "Spotbeam/POI"]:
+            if extra_cat not in df.columns:
+                df[extra_cat] = "-"
+        dfs.append(df)
+
+    full_v = pd.concat(dfs, ignore_index=True)
+    del dfs
+    gc.collect()
+
+    full_v["Date_Parsed"] = pd.to_datetime(full_v["Local Date"], errors="coerce")
+    full_v.drop(columns=["Local Date"], inplace=True, errors="ignore")
+    full_v["Year"] = full_v["Date_Parsed"].dt.year.fillna(0).astype("int16")
+    full_v["Month_Sort"] = (full_v["Year"].astype("int32") * 100) + full_v["Date_Parsed"].dt.month.fillna(0).astype("int32")
+    full_v["Month_Label"] = full_v["Date_Parsed"].dt.strftime("%b %Y")
+
+    w_sort, _, w_code, w_label = build_sun_sat_week_cols(full_v["Date_Parsed"])
+    full_v["Week_Sort"] = w_sort
+    full_v["Week_Short"] = w_code
+    full_v["Week_Label"] = w_label
+
+    skip_num = set(VSAT_CAT_COLS) | {"Date_Parsed", "Year", "Month_Sort", "Week_Sort"}
+    for col in full_v.columns:
+        if col not in skip_num:
+            full_v[col] = pd.to_numeric(full_v[col], errors="coerce").astype("float32")
+
+    for c in VSAT_CAT_COLS:
+        if c in full_v.columns:
+            full_v[c] = full_v[c].fillna("-").astype("category")
+
+    gc.collect()
+    return full_v
+
+
 def discover_ta_files() -> list[str]:
     candidates = []
     for pattern in ["Data_TA/*.csv", "TA/*.csv", "ta/*.csv", "*TA*.csv", "*/*.csv"]:
@@ -1072,6 +1160,10 @@ if raw_df.empty:
     st.stop()
 
 HAS_TRUE_AVG_CQI = bool(raw_df["Raw_Avg_CQI"].notna().any())
+
+vsat_files = discover_vsat_files()
+with st.spinner("Memuat dataset VSAT..."):
+    raw_vsat_df = load_all_vsat_data_cached(_get_folder_signature(vsat_files), CACHE_VERSION)
 
 ub1, ub2 = st.columns([4.2, 0.8])
 with ub1:
@@ -1480,14 +1572,20 @@ site_meta_df = (
 IS_FULL_ACCESS = CURRENT_USER.get("access") == "ALL"
 
 if IS_FULL_ACCESS:
-    tab_prov, tab_site, tab_analisa, tab_visit = st.tabs(
-        ["🗺️ Dashboard Provinsi & SLA", "📡 Site-Level KPI Monitor", "🧠 Analisa KPI & Root Cause", "🚐 Regional Visit EOS"]
+    tab_prov, tab_site, tab_analisa, tab_visit, tab_vsat = st.tabs(
+        [
+            "🗺️ Dashboard Provinsi & SLA",
+            "📡 Site-Level KPI Monitor",
+            "🧠 Analisa KPI & Root Cause",
+            "🚐 Regional Visit EOS",
+            "🛰️ Data VSAT Monitoring",
+        ]
     )
 else:
     tab_prov = None
     tab_analisa = None
-    tab_site, tab_visit = st.tabs(
-        ["📡 Site-Level KPI Monitor", "🚐 Regional Visit EOS"]
+    tab_site, tab_visit, tab_vsat = st.tabs(
+        ["📡 Site-Level KPI Monitor", "🚐 Regional Visit EOS", "🛰️ Data VSAT Monitoring"]
     )
 
 # =========================================================
@@ -1789,16 +1887,37 @@ with tab_site:
     max_date_avail = filtered_df["Date_Parsed"].max().date()
 
     with st.container(border=True):
-        ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.15, 1.70, 0.95, 0.72])
+        ctrl1, ctrl2, ctrl3, ctrl4, ctrl5 = st.columns([1.05, 0.95, 1.45, 0.85, 0.72])
         with ctrl1:
-            date_range = st.date_input("📅 Filter Tanggal Grafik KPI (Start – End):", value=(min_date_avail, max_date_avail), min_value=min_date_avail, max_value=max_date_avail, key="site_date_range")
+            date_range = st.date_input("📅 Tanggal Grafik KPI:", value=(min_date_avail, max_date_avail), min_value=min_date_avail, max_value=max_date_avail, key="site_date_range")
         with ctrl2:
-            site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
-                (site_meta_df["Site ID"] + " | " + site_meta_df["Site ID Opsel"] + " - " + site_meta_df["Site Name"]).tolist()
+            site_filter_mode = st.selectbox(
+                "🎛️ Mode Filter Site:",
+                ["Single Value", "Multiple Values (Custom List)"],
+                index=0,
+                key="site_filter_mode_selector",
             )
-            selected_site_label = st.selectbox("🎯 Pilih Site ID:", site_options, index=0, key="site_id_selector")
-        with ctrl3:
-            date_granularity = st.selectbox("🗓️ Kategori Tanggal Grafik (Axis):", ["Day", "Week", "Month", "Year"], index=0, key="date_granularity_selector")
+        site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
+            (site_meta_df["Site ID"] + " | " + site_meta_df["Site ID Opsel"] + " - " + site_meta_df["Site Name"]).tolist()
+        )
+        all_valid_site_ids = set(site_meta_df["Site ID"].astype(str).str.strip().str.upper().tolist())
+
+        if site_filter_mode == "Single Value":
+            with ctrl3:
+                selected_site_label = st.selectbox("🎯 Pilih Site ID:", site_options, index=0, key="site_id_selector")
+            custom_sitelist_raw = ""
+        else:
+            with ctrl3:
+                custom_sitelist_raw = st.text_area(
+                    "📋 Paste Custom Sitelist (Site ID / Opsel ID, pisah koma/spasi/baris):",
+                    height=74,
+                    placeholder="Contoh:\nKLB00111, KLB00112\nKLB00116",
+                    key="custom_sitelist_input",
+                )
+            selected_site_label = "ALL SITES (Aggregate Terfilter)"
+
+        with ctrl4:
+            date_granularity = st.selectbox("🗓️ Kategori Axis:", ["Day", "Week", "Month", "Year"], index=0, key="date_granularity_selector")
 
         if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
             start_d, end_d = date_range[0], date_range[1]
@@ -1813,7 +1932,60 @@ with tab_site:
             st.stop()
 
         period_str = f"{start_d.strftime('%d %b %Y')} – {end_d.strftime('%d %b %Y')}"
-        if selected_site_label == "ALL SITES (Aggregate Terfilter)":
+
+        if site_filter_mode == "Multiple Values (Custom List)":
+            import re
+            tokens = [t.strip().upper() for t in re.split(r"[,;\n\r\t|]+", str(custom_sitelist_raw)) if t.strip()]
+            expanded_tokens = []
+            for tk in tokens:
+                expanded_tokens.extend([x.strip() for x in tk.split() if x.strip()])
+            # Preserve order without duplicates
+            seen_tok = set()
+            ordered_tokens = []
+            for tk in expanded_tokens:
+                if tk not in seen_tok:
+                    seen_tok.add(tk)
+                    ordered_tokens.append(tk)
+
+            # Match by Site ID or Site ID Opsel
+            opsel_to_sid = {}
+            for _, mrow in site_meta_df.iterrows():
+                sid_u = str(mrow["Site ID"]).strip().upper()
+                ops_u = str(mrow["Site ID Opsel"]).strip().upper()
+                if ops_u and ops_u != "-" and ops_u not in opsel_to_sid:
+                    opsel_to_sid[ops_u] = sid_u
+
+            matched_sids = []
+            unmatched_tokens = []
+            for tk in ordered_tokens:
+                if tk in all_valid_site_ids:
+                    if tk not in matched_sids:
+                        matched_sids.append(tk)
+                elif tk in opsel_to_sid:
+                    mapped_sid = opsel_to_sid[tk]
+                    if mapped_sid not in matched_sids:
+                        matched_sids.append(mapped_sid)
+                else:
+                    unmatched_tokens.append(tk)
+
+            if not ordered_tokens:
+                st.info("Silakan paste daftar Site ID pada kolom **Paste Custom Sitelist** di atas (bisa dipisah koma, spasi, atau enter).")
+                st.stop()
+
+            if not matched_sids:
+                st.warning(f"Tidak ada Site ID yang cocok pada data terfilter dari input: {', '.join(ordered_tokens[:10])}")
+                st.stop()
+
+            site_df = date_filtered_df[date_filtered_df["Site ID"].astype(str).str.strip().str.upper().isin(matched_sids)]
+            chart_suffix = f"Custom_{len(matched_sids)}_Sites"
+            scope_title = f"Custom Sitelist ({len(matched_sids)} Site Matched dari {len(ordered_tokens)} Input) — {period_str}"
+            site_banner_meta = (
+                f"Mode: <b>Multiple Values (Custom List — {len(matched_sids)} Site)</b> &nbsp;|&nbsp; "
+                f"Periode: <b>{html.escape(period_str)}</b>"
+            )
+            if unmatched_tokens:
+                st.caption(f"⚠️ Token tidak ditemukan pada filter aktif ({len(unmatched_tokens)}): {', '.join(unmatched_tokens[:15])}")
+        elif selected_site_label == "ALL SITES (Aggregate Terfilter)":
             site_df = date_filtered_df
             chart_suffix = "ALL SITES"
             scope_title = f"Agregat {site_df['Site ID'].nunique()} Site Terfilter ({period_str})"
@@ -1825,6 +1997,9 @@ with tab_site:
             meta_row = site_meta_df[site_meta_df["Site ID"] == chosen_site_id].iloc[0]
             scope_title = f"{meta_row['Site ID']} ({meta_row['Site ID Opsel']}) — {meta_row['Site Name']} | {meta_row['Kab/Kota']}, {meta_row['Provinsi']} | {meta_row['Satellite/MW Brand']} ({meta_row['Status']})"
             site_banner_meta = f"Site: <b>{html.escape(str(meta_row['Site ID']))} ({html.escape(str(meta_row['Site ID Opsel']))}) — {html.escape(str(meta_row['Site Name']))}</b> &nbsp;|&nbsp; {html.escape(str(meta_row['Kab/Kota']))}, {html.escape(str(meta_row['Provinsi']))} &nbsp;|&nbsp; Periode: <b>{html.escape(period_str)}</b>"
+
+        with ctrl5:
+            render_capture_button("Site_KPI_Report", chart_suffix, "site-capture-start", "site-capture-end")
 
         with ctrl4:
             render_capture_button("Site_KPI_Report", chart_suffix, "site-capture-start", "site-capture-end")
@@ -2997,3 +3172,258 @@ with tab_visit:
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     key="dl_visit_xlsx",
                 )
+
+
+# =========================================================
+# TAB 5: DATA VSAT MONITORING
+# =========================================================
+with tab_vsat:
+    if raw_vsat_df.empty:
+        st.warning(
+            f"Data VSAT belum ditemukan di folder **`{VSAT_DATA_FOLDER}/`** (contoh: `2026_11_November_Daily_VSAT.csv`). "
+            f"Silakan buat folder `{VSAT_DATA_FOLDER}/` dan masukkan file CSV VSAT harian."
+        )
+    else:
+        v_years = sorted(raw_vsat_df["Year"].dropna().unique().astype(int).tolist())
+        v_df_y = raw_vsat_df[raw_vsat_df["Year"].isin(selected_years)] if selected_years else raw_vsat_df
+        if v_df_y.empty:
+            v_df_y = raw_vsat_df
+
+        v_months_sorted = (
+            v_df_y[["Month_Sort", "Month_Label"]]
+            .dropna().drop_duplicates().sort_values("Month_Sort", ascending=False)["Month_Label"]
+            .astype(str).tolist()
+        )
+        v_provs_sorted = sorted([p for p in v_df_y["Provinsi"].dropna().astype(str).unique() if p != "-"])
+        v_brands_sorted = sorted([b for b in v_df_y["Satellite/MW Brand"].dropna().astype(str).unique() if b != "-"])
+
+        with st.container(border=True):
+            vf_c1, vf_c2, vf_c3, vf_c4 = st.columns([1.25, 1.25, 1.15, 0.72])
+            with vf_c1:
+                vsat_months = st.multiselect("📅 Bulan VSAT:", v_months_sorted, default=v_months_sorted, key="vsat_month_sel")
+            with vf_c2:
+                vsat_provs = st.multiselect("🗺️ Provinsi VSAT:", v_provs_sorted, default=v_provs_sorted, key="vsat_prov_sel")
+            with vf_c3:
+                vsat_brands = st.multiselect("🛰️ Satellite Brand:", v_brands_sorted, default=v_brands_sorted, key="vsat_brand_sel")
+            with vf_c4:
+                render_capture_button("VSAT_KPI_Report", "VSAT_Monitor", "vsat-capture-start", "vsat-capture-end")
+
+        vsat_base = v_df_y[
+            v_df_y["Month_Label"].astype(str).isin(vsat_months)
+            & v_df_y["Provinsi"].astype(str).isin(vsat_provs)
+            & v_df_y["Satellite/MW Brand"].astype(str).isin(vsat_brands)
+        ]
+        if vsat_base.empty:
+            st.warning("Tidak ada data VSAT yang sesuai dengan filter di atas.")
+            st.stop()
+
+        v_min_d = vsat_base["Date_Parsed"].min().date()
+        v_max_d = vsat_base["Date_Parsed"].max().date()
+        v_site_meta = (
+            vsat_base[["ID Site", "ID Site Opsel", "Nama Site", "Provinsi", "Kab/Kota", "Satellite/MW Brand", "Penyedia Transmisi"]]
+            .drop_duplicates(subset=["ID Site"])
+            .astype(str)
+        )
+
+        with st.container(border=True):
+            vs1, vs2, vs3, vs4 = st.columns([1.10, 0.95, 1.45, 0.85])
+            with vs1:
+                v_date_range = st.date_input(
+                    "📅 Tanggal Grafik VSAT:",
+                    value=(v_min_d, v_max_d),
+                    min_value=v_min_d,
+                    max_value=v_max_d,
+                    key="vsat_date_range",
+                )
+            with vs2:
+                v_filter_mode = st.selectbox(
+                    "🎛️ Mode Filter Site:",
+                    ["Single Value", "Multiple Values (Custom List)"],
+                    index=0,
+                    key="vsat_filter_mode_sel",
+                )
+
+            v_site_opts = ["ALL SITES (Aggregate Terfilter)"] + sorted(
+                (v_site_meta["ID Site"] + " | " + v_site_meta["ID Site Opsel"] + " - " + v_site_meta["Nama Site"]).tolist()
+            )
+            if v_filter_mode == "Single Value":
+                with vs3:
+                    v_sel_site_lbl = st.selectbox("🎯 Pilih Site ID VSAT:", v_site_opts, index=0, key="vsat_site_sel")
+                v_custom_raw = ""
+            else:
+                with vs3:
+                    v_custom_raw = st.text_area(
+                        "📋 Paste Custom Sitelist VSAT (Site ID / Opsel ID):",
+                        height=74,
+                        placeholder="Contoh:\nKLB00111, KLB00112",
+                        key="vsat_custom_sitelist",
+                    )
+                v_sel_site_lbl = "ALL SITES (Aggregate Terfilter)"
+
+            with vs4:
+                v_gran = st.selectbox("🗓️ Kategori Axis:", ["Day", "Week", "Month", "Year"], index=0, key="vsat_gran_sel")
+
+        if isinstance(v_date_range, (tuple, list)) and len(v_date_range) == 2:
+            vd_s, vd_e = v_date_range[0], v_date_range[1]
+        elif isinstance(v_date_range, (tuple, list)) and len(v_date_range) == 1:
+            vd_s = vd_e = v_date_range[0]
+        else:
+            vd_s = vd_e = v_date_range
+
+        v_dt_df = vsat_base[(vsat_base["Date_Parsed"].dt.date >= vd_s) & (vsat_base["Date_Parsed"].dt.date <= vd_e)]
+        if v_dt_df.empty:
+            st.warning("Tidak ada data VSAT pada rentang tanggal yang dipilih.")
+            st.stop()
+
+        v_period_str = f"{vd_s.strftime('%d %b %Y')} – {vd_e.strftime('%d %b %Y')}"
+        if v_filter_mode == "Multiple Values (Custom List)":
+            import re
+            raw_toks = [t.strip().upper() for t in re.split(r"[,;\n\r\t|]+", str(v_custom_raw)) if t.strip()]
+            exp_toks = []
+            for tk in raw_toks:
+                exp_toks.extend([x.strip() for x in tk.split() if x.strip()])
+            valid_vsids = set(v_site_meta["ID Site"].astype(str).str.strip().str.upper().tolist())
+            v_ops_map = {
+                str(r["ID Site Opsel"]).strip().upper(): str(r["ID Site"]).strip().upper()
+                for _, r in v_site_meta.iterrows()
+                if str(r["ID Site Opsel"]).strip().upper() not in ("", "-")
+            }
+            m_sids = []
+            for tk in exp_toks:
+                if tk in valid_vsids and tk not in m_sids:
+                    m_sids.append(tk)
+                elif tk in v_ops_map and v_ops_map[tk] not in m_sids:
+                    m_sids.append(v_ops_map[tk])
+            if not exp_toks:
+                st.info("Silakan paste daftar Site ID VSAT pada kolom **Paste Custom Sitelist VSAT**.")
+                st.stop()
+            if not m_sids:
+                st.warning("Tidak ada Site ID VSAT yang cocok pada filter aktif.")
+                st.stop()
+            v_scope_df = v_dt_df[v_dt_df["ID Site"].astype(str).str.strip().str.upper().isin(m_sids)]
+            v_suffix = f"Custom_{len(m_sids)}_Sites"
+            v_scope_title = f"Custom Sitelist VSAT ({len(m_sids)} Site) — {v_period_str}"
+            v_banner_meta = f"Mode: <b>Multiple Values (Custom List — {len(m_sids)} Site)</b> &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
+        elif v_sel_site_lbl == "ALL SITES (Aggregate Terfilter)":
+            v_scope_df = v_dt_df
+            v_suffix = "ALL SITES"
+            v_scope_title = f"Agregat {v_scope_df['ID Site'].nunique()} Site VSAT Terfilter ({v_period_str})"
+            v_banner_meta = f"Scope: <b>ALL SITES ({v_scope_df['ID Site'].nunique()} Site VSAT)</b> &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
+        else:
+            v_sid = v_sel_site_lbl.split(" | ")[0].strip()
+            v_scope_df = v_dt_df[v_dt_df["ID Site"].astype(str) == v_sid]
+            v_suffix = v_sid
+            v_mrow = v_site_meta[v_site_meta["ID Site"] == v_sid].iloc[0]
+            v_scope_title = f"{v_mrow['ID Site']} ({v_mrow['ID Site Opsel']}) — {v_mrow['Nama Site']} | {v_mrow['Kab/Kota']}, {v_mrow['Provinsi']} | {v_mrow['Satellite/MW Brand']}"
+            v_banner_meta = f"Site: <b>{html.escape(v_mrow['ID Site'])} — {html.escape(v_mrow['Nama Site'])}</b> &nbsp;|&nbsp; {html.escape(v_mrow['Satellite/MW Brand'])} &nbsp;|&nbsp; Periode: <b>{html.escape(v_period_str)}</b>"
+
+        if v_scope_df.empty:
+            st.warning("Tidak ada data VSAT untuk pilihan site tersebut pada rentang tanggal ini.")
+            st.stop()
+
+        st.markdown('<div id="vsat-capture-start"></div>', unsafe_allow_html=True)
+        st.markdown(render_collab_banner("DATA VSAT / SATELITE KPI MONITORING — PAKET 6", v_banner_meta), unsafe_allow_html=True)
+        st.info(f"**Scope Grafik VSAT:** {v_scope_title}")
+
+        # Summary KPI cards using Num/Denum weighted average with fallback to raw column
+        def _calc_vsat_metric(df_sub: pd.DataFrame, raw_col: str, num_col: str, den_col: str) -> float:
+            if num_col in df_sub.columns and den_col in df_sub.columns:
+                den_sum = float(df_sub[den_col].sum(skipna=True))
+                if den_sum > 0:
+                    return float(df_sub[num_col].sum(skipna=True)) / den_sum
+            if raw_col in df_sub.columns:
+                return float(df_sub[raw_col].mean(skipna=True))
+            return float("nan")
+
+        vk_cols = st.columns(6)
+        for kw, (kpi_lbl, raw_c, num_c, den_c, unit_s, _, fmt_s) in zip(vk_cols, VSAT_KPI_SPECS):
+            val_m = _calc_vsat_metric(v_scope_df, raw_c, num_c, den_c)
+            disp_m = f"{val_m:{fmt_s.lstrip('.')}} {unit_s}" if pd.notna(val_m) else "N/A"
+            kw.metric(f"{kpi_lbl.split(' (')[0]} ({unit_s})", disp_m)
+
+        st.markdown("")
+
+        if v_gran == "Day":
+            vt_sort = v_scope_df["Date_Parsed"].dt.floor("D")
+            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%m/%d/%Y")
+        elif v_gran == "Week":
+            _, vt_sort, _, vt_label = build_sun_sat_week_cols(v_scope_df["Date_Parsed"])
+        elif v_gran == "Month":
+            vt_sort = v_scope_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
+            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%b %Y")
+        else:
+            vt_sort = v_scope_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
+            vt_label = v_scope_df["Date_Parsed"].dt.strftime("%Y")
+
+        vts_tmp = pd.DataFrame({"Time_Sort": vt_sort, "Time_Label": vt_label})
+        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+            if num_c in v_scope_df.columns and den_c in v_scope_df.columns:
+                vts_tmp[f"{num_c}__s"] = v_scope_df[num_c]
+                vts_tmp[f"{den_c}__s"] = v_scope_df[den_c]
+            vts_tmp[f"{raw_c}__m"] = v_scope_df[raw_c]
+
+        agg_spec = {}
+        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+            if f"{num_c}__s" in vts_tmp.columns and f"{den_c}__s" in vts_tmp.columns:
+                agg_spec[f"{num_c}__s"] = (f"{num_c}__s", "sum")
+                agg_spec[f"{den_c}__s"] = (f"{den_c}__s", "sum")
+            agg_spec[f"{raw_c}__m"] = (f"{raw_c}__m", "mean")
+
+        vts_df = vts_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True).agg(**agg_spec).sort_values("Time_Sort")
+        del vts_tmp
+
+        for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+            if f"{num_c}__s" in vts_df.columns and f"{den_c}__s" in vts_df.columns:
+                denom_safe = vts_df[f"{den_c}__s"].replace(0, nan_val)
+                vts_df[raw_c] = (vts_df[f"{num_c}__s"] / denom_safe).fillna(vts_df[f"{raw_c}__m"]).round(3)
+            else:
+                vts_df[raw_c] = vts_df[f"{raw_c}__m"].round(3)
+
+        def _render_vsat_chart(df_p, y_col, header_title, unit_str, y_fmt=".2f"):
+            fig_v = go.Figure()
+            fig_v.add_trace(
+                go.Scatter(
+                    x=df_p["Time_Label"],
+                    y=df_p[y_col],
+                    mode="lines+markers" if len(df_p) <= 35 else "lines",
+                    line=dict(color="#1B3281", width=2.2),
+                    marker=dict(size=5, color="#F37021"),
+                    connectgaps=True,
+                    hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}} {unit_str}</b><extra></extra>",
+                )
+            )
+            fig_v.update_layout(
+                title=dict(text=header_title, font=dict(size=13, color="#1E293B"), x=0.5, xanchor="center"),
+                height=250,
+                margin=dict(l=35, r=15, t=36, b=45),
+                plot_bgcolor="#FFFFFF",
+                paper_bgcolor="#FFFFFF",
+                xaxis=dict(
+                    title="",
+                    tickangle=-90 if len(df_p) > 15 else (-35 if len(df_p) > 6 else 0),
+                    tickfont=dict(size=9, color="#64748B"),
+                    showgrid=False,
+                ),
+                yaxis=dict(title=unit_str, tickfont=dict(size=10, color="#64748B"), gridcolor="#F1F5F9"),
+                showlegend=False,
+            )
+            with st.container(border=True):
+                st.plotly_chart(fig_v, use_container_width=True)
+
+        vsat_chart_cards = [
+            ("Transport DL (kbps)", f"Transport Usage DL (kbps) — {v_suffix}", "kbps", ".2f"),
+            ("Transport UL (kbps)", f"Transport Usage UL (kbps) — {v_suffix}", "kbps", ".2f"),
+            ("Signal Quality Factor (dB)", f"Signal Quality Factor (dB) — {v_suffix}", "dB", ".2f"),
+            ("Stream Error Rate (%)", f"Stream Error Rate (%) — {v_suffix}", "%", ".3f"),
+            ("Es/No (dB)", f"Es/No (dB) — {v_suffix}", "dB", ".2f"),
+            ("Ping (ms)", f"Ping (ms) — {v_suffix}", "ms", ".2f"),
+        ]
+        for r_start in range(0, 6, 3):
+            r_cols = st.columns(3)
+            for cw, (y_c, h_txt, u_str, y_f) in zip(r_cols, vsat_chart_cards[r_start:r_start + 3]):
+                with cw:
+                    _render_vsat_chart(vts_df, y_c, h_txt, u_str, y_f)
+
+        st.markdown('<div id="vsat-capture-end"></div>', unsafe_allow_html=True)
+        del vts_df
+        gc.collect()

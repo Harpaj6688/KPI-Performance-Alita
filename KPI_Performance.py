@@ -716,6 +716,129 @@ def load_all_vsat_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
     if not file_sig:
         return pd.DataFrame()
 
+
+# ---------------------------------------------------------
+# 4A. POWER SYSTEM WEEKLY HOURLY LOADER
+# ---------------------------------------------------------
+POWER_DATA_FOLDER = "Data_Power"
+POWER_NUM_COLS = [
+    "LVD",
+    "Charging 1 (Ampere)", "Charging 2 (Ampere)", "Charging 3 (Ampere)",
+    "PV Current 1 (Ampere)", "PV Current 2 (Ampere)", "PV Current 3 (Ampere)",
+    "PV Voltage 1 (V)", "PV Voltage 2 (V)", "PV Voltage 3 (V)",
+    "Battery Voltage 1 (V)", "Battery Voltage 2 (V)", "Battery Voltage 3 (V)",
+    "Bus Voltage (V)",
+    "Battery SOC (%)",
+    "BTS Power (Watt)", "Trans Power (Watt)",
+    "BTS Current (Ampere)", "Trans Current (Ampere)",
+]
+POWER_CAT_COLS = [
+    "ID Site", "ID Site Opsel", "Nama Site", "Provinsi", "Kab/Kota",
+    "Status", "Satellite/MW Brand", "Penyedia Transmisi", "Tipe Transmisi",
+    "Month_Label", "Week_Short", "Week_Label",
+]
+
+
+def discover_power_files() -> list[str]:
+    files = []
+    for pat in [f"{POWER_DATA_FOLDER}/*.csv", "data_power/*.csv", "*Power*.csv"]:
+        for f in glob.glob(pat):
+            norm = f.replace("\\", "/")
+            if not norm.startswith(("Data_KPI/", "Data_VSAT/")) and norm not in files:
+                files.append(norm)
+    return sorted(files)
+
+
+@st.cache_data(show_spinner=False, max_entries=1)
+def load_all_power_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
+    if not file_sig:
+        return pd.DataFrame()
+
+    needed_cols = {
+        "Local Date", "Local Time", "ID Site", "Site ID", "ID Site Opsel", "Site ID Opsel",
+        "Nama Site", "Site Name", "Provinsi", "Kab/Kota", "Status",
+        "Satellite/MW Brand", "Penyedia Transmisi", "Tipe Transmisi",
+    } | set(POWER_NUM_COLS)
+
+    dfs = []
+    for filepath, _ in file_sig:
+        sep = _detect_sep(filepath)
+        df = pd.read_csv(
+            filepath,
+            sep=sep,
+            usecols=lambda c: c.strip() in needed_cols,
+            low_memory=True,
+        )
+        df.columns = [c.strip() for c in df.columns]
+        if "ID Site" not in df.columns and "Site ID" in df.columns:
+            df["ID Site"] = df["Site ID"]
+        if "ID Site Opsel" not in df.columns and "Site ID Opsel" in df.columns:
+            df["ID Site Opsel"] = df["Site ID Opsel"]
+        if "Nama Site" not in df.columns and "Site Name" in df.columns:
+            df["Nama Site"] = df["Site Name"]
+        for extra_cat in ["Satellite/MW Brand", "Penyedia Transmisi", "Tipe Transmisi", "Status"]:
+            if extra_cat not in df.columns:
+                df[extra_cat] = "-"
+        dfs.append(df)
+
+    full_p = pd.concat(dfs, ignore_index=True)
+    del dfs
+    gc.collect()
+
+    full_p["Date_Parsed"] = pd.to_datetime(full_p["Local Date"], errors="coerce")
+    time_str = full_p["Local Time"].astype(str).str.strip() if "Local Time" in full_p.columns else "00:00"
+    full_p["DateTime_Parsed"] = pd.to_datetime(
+        full_p["Date_Parsed"].dt.strftime("%Y-%m-%d") + " " + time_str,
+        errors="coerce",
+    ).fillna(full_p["Date_Parsed"])
+    full_p.drop(columns=["Local Date", "Local Time"], inplace=True, errors="ignore")
+
+    full_p["Year"] = full_p["Date_Parsed"].dt.year.fillna(0).astype("int16")
+    full_p["Month_Sort"] = (full_p["Year"].astype("int32") * 100) + full_p["Date_Parsed"].dt.month.fillna(0).astype("int32")
+    full_p["Month_Label"] = full_p["Date_Parsed"].dt.strftime("%b %Y")
+
+    w_sort, _, w_code, w_label = build_sun_sat_week_cols(full_p["Date_Parsed"])
+    full_p["Week_Sort"] = w_sort
+    full_p["Week_Short"] = w_code
+    full_p["Week_Label"] = w_label
+
+    for col in POWER_NUM_COLS:
+        if col in full_p.columns:
+            full_p[col] = pd.to_numeric(full_p[col], errors="coerce").astype("float32")
+        else:
+            full_p[col] = pd.Series(float("nan"), index=full_p.index, dtype="float32")
+
+    # Kalkulasi Total Charging Power (Watt) = Bus Voltage * Total Charging Current
+    tot_chg_amp = (
+        full_p["Charging 1 (Ampere)"].fillna(0.0)
+        + full_p["Charging 2 (Ampere)"].fillna(0.0)
+        + full_p["Charging 3 (Ampere)"].fillna(0.0)
+    )
+    has_any_chg = (
+        full_p["Charging 1 (Ampere)"].notna()
+        | full_p["Charging 2 (Ampere)"].notna()
+        | full_p["Charging 3 (Ampere)"].notna()
+    )
+    v_ref = full_p["Bus Voltage (V)"].fillna(full_p["Battery Voltage 1 (V)"])
+    full_p["Total_Charging_Watt"] = (v_ref * tot_chg_amp).where(has_any_chg, float("nan")).astype("float32")
+    full_p["Total_Load_Watt"] = (
+        full_p["BTS Power (Watt)"].fillna(0.0) + full_p["Trans Power (Watt)"].fillna(0.0)
+    ).where(full_p["BTS Power (Watt)"].notna() | full_p["Trans Power (Watt)"].notna(), float("nan")).astype("float32")
+
+    for c in POWER_CAT_COLS:
+        if c in full_p.columns:
+            full_p[c] = full_p[c].fillna("-").astype("category")
+
+    gc.collect()
+    return full_p
+    
+
+
+
+
+
+    
+  
     needed_cols = {
         "Local Date", "ID Site", "Site ID", "ID Site Opsel", "Site ID Opsel",
         "Nama Site", "Site Name", "Provinsi", "Kab/Kota", "Status", "Status Kahar",
@@ -1165,10 +1288,14 @@ vsat_files = discover_vsat_files()
 with st.spinner("Memuat dataset VSAT..."):
     raw_vsat_df = load_all_vsat_data_cached(_get_folder_signature(vsat_files), CACHE_VERSION)
 
+power_files = discover_power_files()
+with st.spinner("Memuat dataset Power System..."):
+    raw_power_df = load_all_power_data_cached(_get_folder_signature(power_files), CACHE_VERSION)
+
 ub1, ub2 = st.columns([4.2, 0.8])
 with ub1:
     _scope_badge = (
-        "🔓 Full Access (5 Tabs)"
+        "🔓 Full Access (6 Tabs)"
         if CURRENT_USER["access"] == "ALL"
         else "🔐 Restricted Access (Site-Level KPI, VSAT & Regional Visit EOS)"
     )
@@ -1581,11 +1708,12 @@ site_meta_df = (
 IS_FULL_ACCESS = CURRENT_USER.get("access") == "ALL"
 
 if IS_FULL_ACCESS:
-    tab_prov, tab_site, tab_vsat, tab_analisa, tab_visit = st.tabs(
+    tab_prov, tab_site, tab_vsat, tab_power, tab_analisa, tab_visit = st.tabs(
         [
             "🗺️ Dashboard Provinsi & SLA",
             "📡 Site-Level KPI Monitor",
             "🛰️ Data VSAT Monitoring",
+            "🔋 Power System Monitoring",
             "🧠 Analisa KPI & Root Cause",
             "🚐 Regional Visit EOS",
         ]
@@ -1593,14 +1721,15 @@ if IS_FULL_ACCESS:
 else:
     tab_prov = None
     tab_analisa = None
-    tab_site, tab_vsat, tab_visit = st.tabs(
+    tab_site, tab_vsat, tab_power, tab_visit = st.tabs(
         [
             "📡 Site-Level KPI Monitor",
             "🛰️ Data VSAT Monitoring",
+            "🔋 Power System Monitoring",
             "🚐 Regional Visit EOS",
         ]
     )
-
+    
 # =========================================================
 # TAB 1: DASHBOARD PROVINSI & SLA
 # =========================================================
@@ -2615,6 +2744,427 @@ with tab_vsat:
 
         del vts_df, daily_site_v, v_site_rank_sum
         gc.collect()
+
+
+
+
+# =========================================================
+# TAB 3B: POWER SYSTEM MONITORING (HOURLY / DAY / WEEK / MONTH / YEAR)
+# =========================================================
+with tab_power:
+    if raw_power_df.empty:
+        st.warning(
+            f"Data Power System belum ditemukan di folder **`{POWER_DATA_FOLDER}/`** "
+            f"(contoh: `2026_Week5_November_Power.csv`). Silakan upload file CSV mingguan ke folder `{POWER_DATA_FOLDER}/`."
+        )
+    else:
+        p_mask = pd.Series(True, index=raw_power_df.index)
+        if selected_years:
+            p_mask &= raw_power_df["Year"].isin(selected_years)
+        if selected_months:
+            p_mask &= raw_power_df["Month_Label"].astype(str).isin(selected_months)
+        if selected_provs:
+            p_mask &= raw_power_df["Provinsi"].astype(str).isin(selected_provs)
+        if selected_kabs:
+            p_mask &= raw_power_df["Kab/Kota"].astype(str).isin(selected_kabs)
+        if selected_brands and "Satellite/MW Brand" in raw_power_df.columns:
+            p_mask &= raw_power_df["Satellite/MW Brand"].astype(str).isin(selected_brands + ["-"])
+        if selected_status and "Status" in raw_power_df.columns:
+            p_mask &= raw_power_df["Status"].astype(str).isin(selected_status + ["-"])
+
+        power_base = raw_power_df[p_mask]
+        if power_base.empty:
+            st.warning("Tidak ada data Power System yang sesuai dengan Filter Operasional Global di atas.")
+            st.stop()
+
+        p_min_d = power_base["Date_Parsed"].min().date()
+        p_max_d = power_base["Date_Parsed"].max().date()
+        p_site_meta = (
+            power_base[["ID Site", "ID Site Opsel", "Nama Site", "Provinsi", "Kab/Kota", "Satellite/MW Brand", "Penyedia Transmisi"]]
+            .drop_duplicates(subset=["ID Site"])
+            .astype(str)
+        )
+
+        with st.container(border=True):
+            pw1, pw2, pw3, pw4, pw5 = st.columns([1.05, 0.95, 1.45, 0.85, 0.72])
+            with pw1:
+                p_date_range = st.date_input(
+                    "📅 Tanggal Grafik Power:",
+                    value=(p_min_d, p_max_d),
+                    min_value=p_min_d,
+                    max_value=p_max_d,
+                    key="power_date_range",
+                )
+            with pw2:
+                p_filter_mode = st.selectbox(
+                    "🎛️ Mode Filter Site:",
+                    ["Single Value", "Multiple Values (Custom List)"],
+                    index=0,
+                    key="power_filter_mode_sel",
+                )
+
+            p_site_opts = ["ALL SITES (Aggregate Terfilter)"] + sorted(
+                (p_site_meta["ID Site"] + " | " + p_site_meta["ID Site Opsel"] + " - " + p_site_meta["Nama Site"]).tolist()
+            )
+            if p_filter_mode == "Single Value":
+                with pw3:
+                    p_sel_site_lbl = st.selectbox("🎯 Pilih Site ID Power:", p_site_opts, index=0, key="power_site_sel")
+                p_custom_raw = ""
+            else:
+                with pw3:
+                    p_custom_raw = st.text_area(
+                        "📋 Paste Custom Sitelist Power (Site ID / Opsel ID):",
+                        height=74,
+                        placeholder="Contoh:\nKLB00111, KLB00112",
+                        key="power_custom_sitelist",
+                    )
+                p_sel_site_lbl = "ALL SITES (Aggregate Terfilter)"
+
+            with pw4:
+                p_gran = st.selectbox(
+                    "🗓️ Kategori Axis:",
+                    ["Hourly", "Day", "Week", "Month", "Year"],
+                    index=0,
+                    key="power_gran_sel",
+                )
+
+            if isinstance(p_date_range, (tuple, list)) and len(p_date_range) == 2:
+                pd_s, pd_e = p_date_range[0], p_date_range[1]
+            elif isinstance(p_date_range, (tuple, list)) and len(p_date_range) == 1:
+                pd_s = pd_e = p_date_range[0]
+            else:
+                pd_s = pd_e = p_date_range
+
+            p_dt_df = power_base[(power_base["Date_Parsed"].dt.date >= pd_s) & (power_base["Date_Parsed"].dt.date <= pd_e)]
+            if p_dt_df.empty:
+                st.warning("Tidak ada data Power System pada rentang tanggal yang dipilih.")
+                st.stop()
+
+            p_period_str = f"{pd_s.strftime('%d %b %Y')} – {pd_e.strftime('%d %b %Y')}"
+            if p_filter_mode == "Multiple Values (Custom List)":
+                raw_toks = [t.strip().upper() for t in re.split(r"[,;\n\r\t|]+", str(p_custom_raw)) if t.strip()]
+                exp_toks = []
+                for tk in raw_toks:
+                    exp_toks.extend([x.strip() for x in tk.split() if x.strip()])
+                valid_psids = set(p_site_meta["ID Site"].astype(str).str.strip().str.upper().tolist())
+                p_ops_map = {
+                    str(r["ID Site Opsel"]).strip().upper(): str(r["ID Site"]).strip().upper()
+                    for _, r in p_site_meta.iterrows()
+                    if str(r["ID Site Opsel"]).strip().upper() not in ("", "-")
+                }
+                m_sids = []
+                for tk in exp_toks:
+                    if tk in valid_psids and tk not in m_sids:
+                        m_sids.append(tk)
+                    elif tk in p_ops_map and p_ops_map[tk] not in m_sids:
+                        m_sids.append(p_ops_map[tk])
+                if not exp_toks:
+                    st.info("Silakan paste daftar Site ID pada kolom **Paste Custom Sitelist Power**.")
+                    st.stop()
+                if not m_sids:
+                    st.warning("Tidak ada Site ID Power System yang cocok pada filter aktif.")
+                    st.stop()
+                p_scope_df = p_dt_df[p_dt_df["ID Site"].astype(str).str.strip().str.upper().isin(m_sids)]
+                p_suffix = f"Custom_{len(m_sids)}_Sites"
+                p_scope_title = f"Custom Sitelist Power ({len(m_sids)} Site) — {p_period_str}"
+                p_banner_meta = f"Mode: <b>Multiple Values ({len(m_sids)} Site)</b> &nbsp;|&nbsp; Granularity: <b>{p_gran}</b> &nbsp;|&nbsp; Periode: <b>{html.escape(p_period_str)}</b>"
+            elif p_sel_site_lbl == "ALL SITES (Aggregate Terfilter)":
+                p_scope_df = p_dt_df
+                p_suffix = "ALL SITES"
+                p_scope_title = f"Agregat {p_scope_df['ID Site'].nunique()} Site Power System Terfilter ({p_period_str})"
+                p_banner_meta = f"Scope: <b>ALL SITES ({p_scope_df['ID Site'].nunique()} Site)</b> &nbsp;|&nbsp; Granularity: <b>{p_gran}</b> &nbsp;|&nbsp; Periode: <b>{html.escape(p_period_str)}</b>"
+            else:
+                p_sid = p_sel_site_lbl.split(" | ")[0].strip()
+                p_scope_df = p_dt_df[p_dt_df["ID Site"].astype(str) == p_sid]
+                p_suffix = p_sid
+                p_mrow = p_site_meta[p_site_meta["ID Site"] == p_sid].iloc[0]
+                p_scope_title = f"{p_mrow['ID Site']} ({p_mrow['ID Site Opsel']}) — {p_mrow['Nama Site']} | {p_mrow['Kab/Kota']}, {p_mrow['Provinsi']} | {p_mrow['Satellite/MW Brand']}"
+                p_banner_meta = f"Site: <b>{html.escape(p_mrow['ID Site'])} — {html.escape(p_mrow['Nama Site'])}</b> &nbsp;|&nbsp; Granularity: <b>{p_gran}</b> &nbsp;|&nbsp; Periode: <b>{html.escape(p_period_str)}</b>"
+
+            with pw5:
+                render_capture_button("Power_System_Report", p_suffix, "power-capture-start", "power-capture-end")
+
+        if p_scope_df.empty:
+            st.warning("Tidak ada data Power System untuk pilihan site tersebut pada rentang tanggal ini.")
+            st.stop()
+
+        st.markdown('<div id="power-capture-start"></div>', unsafe_allow_html=True)
+        st.markdown(render_collab_banner("POWER SYSTEM & SOLAR RECTIFIER MONITORING — PAKET 6", p_banner_meta), unsafe_allow_html=True)
+        st.info(f"**Scope Grafik Power:** {p_scope_title}")
+
+        # --- SCOREBOARD RINGKASAN POWER SYSTEM ---
+        def _safe_mean(s: pd.Series) -> float:
+            v = s.dropna()
+            return float(v.mean()) if not v.empty else float("nan")
+
+        sb_chg_amp = _safe_mean(
+            p_scope_df["Charging 1 (Ampere)"].fillna(0.0)
+            + p_scope_df["Charging 2 (Ampere)"].fillna(0.0)
+            + p_scope_df["Charging 3 (Ampere)"].fillna(0.0)
+        )
+        sb_chg_watt = _safe_mean(p_scope_df["Total_Charging_Watt"])
+        sb_pv_curr = _safe_mean(
+            p_scope_df["PV Current 1 (Ampere)"].fillna(0.0)
+            + p_scope_df["PV Current 2 (Ampere)"].fillna(0.0)
+            + p_scope_df["PV Current 3 (Ampere)"].fillna(0.0)
+        )
+        sb_pv_volt = _safe_mean(p_scope_df[["PV Voltage 1 (V)", "PV Voltage 2 (V)", "PV Voltage 3 (V)"]].mean(axis=1))
+        sb_batt_v = _safe_mean(p_scope_df[["Battery Voltage 1 (V)", "Battery Voltage 2 (V)", "Battery Voltage 3 (V)"]].mean(axis=1))
+        sb_bus_v = _safe_mean(p_scope_df["Bus Voltage (V)"])
+        sb_soc = _safe_mean(p_scope_df["Battery SOC (%)"])
+        sb_bts_w = _safe_mean(p_scope_df["BTS Power (Watt)"])
+        sb_trans_w = _safe_mean(p_scope_df["Trans Power (Watt)"])
+
+        def _fmt_sb(val: float, unit: str, dec: int = 2) -> str:
+            return "N/A" if pd.isna(val) else f"{val:,.{dec}f} {unit}"
+
+        pk_cols = st.columns(9)
+        for kw, kl, kv in zip(
+            pk_cols,
+            [
+                "Total Charging (A)", "Charging Power (W)", "Total PV Curr (A)",
+                "Avg PV Volt (V)", "Battery Volt (V)", "Busbar Volt (V)",
+                "Battery SOC (%)", "BTS Power (W)", "Trans Power (W)",
+            ],
+            [
+                _fmt_sb(sb_chg_amp, "A"), _fmt_sb(sb_chg_watt, "W", 1), _fmt_sb(sb_pv_curr, "A"),
+                _fmt_sb(sb_pv_volt, "V"), _fmt_sb(sb_batt_v, "V"), _fmt_sb(sb_bus_v, "V"),
+                _fmt_sb(sb_soc, "%", 1), _fmt_sb(sb_bts_w, "W", 1), _fmt_sb(sb_trans_w, "W", 1),
+            ],
+        ):
+            kw.metric(kl, kv)
+
+        st.markdown("")
+
+        # --- AGREGASI AXIS KONDISIONAL (HOURLY / DAY / WEEK / MONTH / YEAR) ---
+        if p_gran == "Hourly":
+            pt_sort = p_scope_df["DateTime_Parsed"].dt.floor("h")
+            pt_label = pt_sort.dt.strftime("%d/%m %H:%M")
+        elif p_gran == "Day":
+            pt_sort = p_scope_df["Date_Parsed"].dt.floor("D")
+            pt_label = pt_sort.dt.strftime("%m/%d/%Y")
+        elif p_gran == "Week":
+            _, pt_sort, _, pt_label = build_sun_sat_week_cols(p_scope_df["Date_Parsed"])
+        elif p_gran == "Month":
+            pt_sort = p_scope_df["Date_Parsed"].dt.to_period("M").dt.to_timestamp()
+            pt_label = p_scope_df["Date_Parsed"].dt.strftime("%b %Y")
+        else:
+            pt_sort = p_scope_df["Date_Parsed"].dt.to_period("Y").dt.to_timestamp()
+            pt_label = p_scope_df["Date_Parsed"].dt.strftime("%Y")
+
+        pts_tmp = p_scope_df[POWER_NUM_COLS].copy()
+        pts_tmp["Time_Sort"] = pt_sort
+        pts_tmp["Time_Label"] = pt_label
+
+        pts_df = (
+            pts_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True)
+            .mean(numeric_only=True)
+            .sort_values("Time_Sort")
+        )
+        del pts_tmp
+
+        def _render_power_multi_chart(df_p: pd.DataFrame, series_cfg: list[tuple[str, str, str]], title_txt: str, y_unit: str, ref_line: float | None = None):
+            fig_pw = go.Figure()
+            for col_name, legend_name, hex_color in series_cfg:
+                if col_name in df_p.columns and df_p[col_name].notna().any():
+                    fig_pw.add_trace(
+                        go.Scatter(
+                            x=df_p["Time_Label"],
+                            y=df_p[col_name].round(2),
+                            mode="lines+markers" if len(df_p) <= 36 else "lines",
+                            name=legend_name,
+                            line=dict(color=hex_color, width=2.0),
+                            marker=dict(size=4, color=hex_color),
+                            connectgaps=False,
+                            hovertemplate=f"%{{x}}<br>{legend_name}: <b>%{{y:.2f}} {y_unit}</b><extra></extra>",
+                        )
+                    )
+            if ref_line is not None:
+                fig_pw.add_hline(
+                    y=ref_line,
+                    line_dash="dash",
+                    line_color="#E15759",
+                    line_width=1.3,
+                    annotation_text=f"Threshold ({ref_line:.0f}{y_unit})",
+                    annotation_position="bottom left",
+                    annotation_font=dict(size=9, color="#E15759"),
+                )
+            fig_pw.update_layout(
+                title=dict(text=title_txt, font=dict(size=12.5, color="#1E293B"), x=0.5, xanchor="center"),
+                height=250,
+                margin=dict(l=35, r=15, t=38, b=42),
+                plot_bgcolor="#FFFFFF",
+                paper_bgcolor="#FFFFFF",
+                xaxis=dict(
+                    type="category",
+                    title="",
+                    tickangle=-90 if len(df_p) > 18 else (-35 if len(df_p) > 6 else 0),
+                    tickfont=dict(size=8.5, color="#64748B"),
+                    showgrid=False,
+                ),
+                yaxis=dict(title=y_unit, tickfont=dict(size=9.5, color="#64748B"), gridcolor="#F1F5F9"),
+                legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, font=dict(size=8.5)),
+            )
+            with st.container(border=True):
+                st.plotly_chart(fig_pw, use_container_width=True)
+
+        # --- 9 CHARTS POWER SYSTEM ---
+        power_chart_specs = [
+            # Row 1: Charging 1, Charging 2, Charging 3 (Ampere) -> 3 Charts
+            ([("Charging 1 (Ampere)", "Charging 1", "#1B3281")], f"Charging 1 (Ampere) — {p_suffix}", "A", None),
+            ([("Charging 2 (Ampere)", "Charging 2", "#0F766E")], f"Charging 2 (Ampere) — {p_suffix}", "A", None),
+            ([("Charging 3 (Ampere)", "Charging 3", "#F37021")], f"Charging 3 (Ampere) — {p_suffix}", "A", None),
+            # Row 2: PV Current (1/2/3), PV Voltage (1/2/3), Battery Voltage (1/2/3) -> 3 Charts
+            (
+                [
+                    ("PV Current 1 (Ampere)", "PV Curr 1", "#1B3281"),
+                    ("PV Current 2 (Ampere)", "PV Curr 2", "#F37021"),
+                    ("PV Current 3 (Ampere)", "PV Curr 3", "#16A34A"),
+                ],
+                f"PV Current 1 / 2 / 3 (Ampere) — {p_suffix}",
+                "A",
+                None,
+            ),
+            (
+                [
+                    ("PV Voltage 1 (V)", "PV Volt 1", "#1B3281"),
+                    ("PV Voltage 2 (V)", "PV Volt 2", "#F37021"),
+                    ("PV Voltage 3 (V)", "PV Volt 3", "#16A34A"),
+                ],
+                f"PV Voltage 1 / 2 / 3 (V) — {p_suffix}",
+                "V",
+                None,
+            ),
+            (
+                [
+                    ("Battery Voltage 1 (V)", "Batt Volt 1", "#1B3281"),
+                    ("Battery Voltage 2 (V)", "Batt Volt 2", "#0284C7"),
+                    ("Battery Voltage 3 (V)", "Batt Volt 3", "#16A34A"),
+                ],
+                f"Battery Voltage (V) — {p_suffix}",
+                "V",
+                None,
+            ),
+            # Row 3: Busbar Voltage (V), Battery SOC (%), BTS & Trans Power (Watt) -> 3 Charts
+            ([("Bus Voltage (V)", "Busbar Voltage", "#4E79A7")], f"Busbar Voltage (V) — {p_suffix}", "V", None),
+            ([("Battery SOC (%)", "Battery SOC", "#16A34A")], f"Battery SOC (%) — {p_suffix}", "%", 20.0),
+            (
+                [
+                    ("BTS Power (Watt)", "BTS Power", "#1B3281"),
+                    ("Trans Power (Watt)", "Trans Power", "#F37021"),
+                ],
+                f"BTS & Trans Power (Watt) — {p_suffix}",
+                "Watt",
+                None,
+            ),
+        ]
+
+        for r_idx in range(0, 9, 3):
+            p_cols = st.columns(3)
+            for cw, (s_cfg, c_title, c_unit, c_ref) in zip(p_cols, power_chart_specs[r_idx:r_idx + 3]):
+                with cw:
+                    _render_power_multi_chart(pts_df, s_cfg, c_title, c_unit, c_ref)
+
+        st.markdown('<div id="power-capture-end"></div>', unsafe_allow_html=True)
+
+        # --- ALERT TABLES: LOW CHARGING (< 500 WATT) & LOW SOC (< 20%) ---
+        st.divider()
+        st.subheader("🚨 Power System Anomaly & Alert Tables (Low Charging < 500W & Low SOC < 20%)")
+
+        p_site_alert = (
+            p_dt_df.groupby(
+                ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"],
+                as_index=False,
+                observed=True,
+            )
+            .agg(
+                Sample_Hours=("DateTime_Parsed", "nunique"),
+                Avg_Charging_W=("Total_Charging_Watt", "mean"),
+                Max_Charging_W=("Total_Charging_Watt", "max"),
+                Avg_Chg1_A=("Charging 1 (Ampere)", "mean"),
+                Avg_PV_V1=("PV Voltage 1 (V)", "mean"),
+                Avg_PV_V2=("PV Voltage 2 (V)", "mean"),
+                Min_Batt_V=("Battery Voltage 1 (V)", "min"),
+                Avg_Bus_V=("Bus Voltage (V)", "mean"),
+                Min_SOC_Pct=("Battery SOC (%)", "min"),
+                Avg_SOC_Pct=("Battery SOC (%)", "mean"),
+                Avg_BTS_W=("BTS Power (Watt)", "mean"),
+                Avg_Trans_W=("Trans Power (Watt)", "mean"),
+            )
+        )
+        for c_str in ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"]:
+            p_site_alert[c_str] = p_site_alert[c_str].astype(str)
+
+        low_chg_df = (
+            p_site_alert[p_site_alert["Avg_Charging_W"].notna() & (p_site_alert["Avg_Charging_W"] < 500.0)]
+            .sort_values("Avg_Charging_W", ascending=True)
+            .round(2)
+        )
+        low_soc_df = (
+            p_site_alert[p_site_alert["Min_SOC_Pct"].notna() & (p_site_alert["Min_SOC_Pct"] < 20.0)]
+            .sort_values("Min_SOC_Pct", ascending=True)
+            .round(2)
+        )
+
+        al_left, al_right = st.columns(2)
+        with al_left:
+            with st.container(border=True):
+                h_lc1, h_lc2 = st.columns([3.2, 1.0])
+                with h_lc1:
+                    st.markdown(
+                        f"<div style='font-size:0.86rem;font-weight:700;padding-top:3px;'>"
+                        f"⚡ Low Charging Sites (&lt; 500 Watt) — {len(low_chg_df)} Site</div>",
+                        unsafe_allow_html=True,
+                    )
+                with h_lc2:
+                    st.download_button(
+                        "📥 CSV",
+                        data=low_chg_df.to_csv(index=False).encode("utf-8"),
+                        file_name=f"Low_Charging_Sites_{pd_s}_{pd_e}.csv",
+                        mime="text/csv",
+                        disabled=low_chg_df.empty,
+                        key="dl_low_charging_csv",
+                    )
+                if low_chg_df.empty:
+                    st.success("Tidak ada site dengan rata-rata Charging < 500 Watt pada periode ini.")
+                else:
+                    lc_cols = [
+                        "Provinsi", "ID Site", "Nama Site", "Avg_Charging_W", "Max_Charging_W",
+                        "Avg_Chg1_A", "Avg_PV_V1", "Avg_PV_V2", "Avg_SOC_Pct",
+                    ]
+                    st.dataframe(low_chg_df[lc_cols], use_container_width=True, hide_index=True, height=310)
+
+        with al_right:
+            with st.container(border=True):
+                h_ls1, h_ls2 = st.columns([3.2, 1.0])
+                with h_ls1:
+                    st.markdown(
+                        f"<div style='font-size:0.86rem;font-weight:700;padding-top:3px;'>"
+                        f"🪫 Low Battery SOC Sites (&lt; 20%) — {len(low_soc_df)} Site</div>",
+                        unsafe_allow_html=True,
+                    )
+                with h_ls2:
+                    st.download_button(
+                        "📥 CSV",
+                        data=low_soc_df.to_csv(index=False).encode("utf-8"),
+                        file_name=f"Low_SOC_Sites_{pd_s}_{pd_e}.csv",
+                        mime="text/csv",
+                        disabled=low_soc_df.empty,
+                        key="dl_low_soc_csv",
+                    )
+                if low_soc_df.empty:
+                    st.success("Tidak ada site dengan Battery SOC < 20% pada periode ini.")
+                else:
+                    ls_cols = [
+                        "Provinsi", "ID Site", "Nama Site", "Min_SOC_Pct", "Avg_SOC_Pct",
+                        "Min_Batt_V", "Avg_Bus_V", "Avg_Charging_W", "Avg_BTS_W", "Avg_Trans_W",
+                    ]
+                    st.dataframe(low_soc_df[ls_cols], use_container_width=True, hide_index=True, height=310)
+
+        del pts_df, p_site_alert
+        gc.collect()
+
+
 
 
 # =========================================================

@@ -1359,6 +1359,10 @@ if isinstance(raw_vsat_df, pd.DataFrame) and not raw_vsat_df.empty and "Satellit
     with tf8:
         sla_threshold = st.slider("Baseline SLA (%)", 90.0, 99.5, 95.0, 0.5, key="top_filter_sla")
 
+if "selected_brands" not in locals():
+    selected_brands = brands_all if "brands_all" in locals() else []
+    
+
 mask_global = (
     df_year["Month_Label"].astype(str).isin(selected_months)
     & df_year["Provinsi"].astype(str).isin(selected_provs)

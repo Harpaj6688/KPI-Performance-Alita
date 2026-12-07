@@ -703,10 +703,15 @@ VSAT_CAT_COLS = [
 
 def discover_vsat_files() -> list[str]:
     files = []
-    for pat in [f"{VSAT_DATA_FOLDER}/*.csv", "Data_VSAT/*.csv", "*VSAT*.csv"]:
-        for f in glob.glob(pat):
-            norm = f.replace("\\", "/")
-            if not norm.startswith("Data_KPI/") and norm not in files:
+    candidates = [
+        BASE_DIR / "Data_VSAT" / "*.csv",
+        BASE_DIR / "data_vsat" / "*.csv",
+        BASE_DIR / "*VSAT*.csv",
+    ]
+    for pat in candidates:
+        for f in glob.glob(str(pat)):
+            norm = str(f).replace("\\", "/")
+            if "/Data_KPI/" not in norm and not norm.startswith("Data_KPI/") and norm not in files:
                 files.append(norm)
     return sorted(files)
 

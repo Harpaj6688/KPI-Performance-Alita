@@ -1370,7 +1370,11 @@ if "selected_status" not in locals():
 if "selected_kahar" not in locals():
     selected_kahar = kahar_list if "kahar_list" in locals() else [] 
 
-mask_global = (
+# --------------------------------------------------------- 
+# mask_global = (
+# --------------------------------------------------------- 
+
+
 if df_year.empty:
     st.warning("Tidak ada data KPI untuk tahun yang dipilih.")
     st.stop()

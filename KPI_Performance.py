@@ -1342,8 +1342,8 @@ with st.expander("🎛️ Filter Operasional Global", expanded=True):
         selected_kabs = st.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[], key="top_filter_kab")
 
     brand_set = set(df_year["Satellite/MW Brand"].dropna().astype(str).unique().tolist())
-    if not raw_vsat_df.empty and "Satellite/MW Brand" in raw_vsat_df.columns:
-        brand_set.update([b for b in raw_vsat_df["Satellite/MW Brand"].dropna().astype(str).unique() if b != "-"])
+        if isinstance(raw_vsat_df, pd.DataFrame) and not raw_vsat_df.empty and "Satellite/MW Brand" in raw_vsat_df.columns:
+    brand_set.update([b for b in raw_vsat_df["Satellite/MW Brand"].dropna().astype(str).unique() if b != "-"])
     brands_all = sorted(brand_set)
     with tf5:
         selected_brands = st.multiselect("Satellite/MW Brand", brands_all, default=brands_all, key="top_filter_brand")

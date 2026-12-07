@@ -1857,6 +1857,8 @@ if tab_prov is not None:
 
       focus_site_sum = build_site_summary(focus_df)
 
+      sla_threshold = float(locals().get("sla_threshold", 95.0))
+      
       df_sitedown_contrib = focus_site_sum[focus_site_sum["Availability (%)"] == 0].sort_values(["Down_Days", "Site ID"], ascending=[False, True])
       df_avail_contrib = focus_site_sum[focus_site_sum["Availability (%)"] < sla_threshold].sort_values("Availability (%)", ascending=True)
       df_access_contrib = focus_site_sum[

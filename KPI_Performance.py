@@ -726,6 +726,68 @@ def load_all_vsat_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
     if not file_sig:
         return pd.DataFrame()
 
+    needed_cols = {
+        "Local Date", "ID Site", "Site ID", "ID Site Opsel", "Site ID Opsel",
+        "Nama Site", "Site Name", "Provinsi", "Kab/Kota", "Status", "Status Kahar",
+        "Satellite/MW Brand", "Penyedia Transmisi", "Spotbeam/POI",
+    }
+    for _, raw_c, num_c, den_c, _, _, _ in VSAT_KPI_SPECS:
+        needed_cols.update({raw_c, num_c, den_c})
+
+    dfs = []
+    for filepath, _ in file_sig:
+        try:
+            sep = _detect_sep(filepath)
+            df = pd.read_csv(
+                filepath,
+                sep=sep,
+                usecols=lambda c: c.strip() in needed_cols,
+                low_memory=True,
+            )
+            df.columns = [c.strip() for c in df.columns]
+            if "ID Site" not in df.columns and "Site ID" in df.columns:
+                df["ID Site"] = df["Site ID"]
+            if "ID Site Opsel" not in df.columns and "Site ID Opsel" in df.columns:
+                df["ID Site Opsel"] = df["Site ID Opsel"]
+            if "Nama Site" not in df.columns and "Site Name" in df.columns:
+                df["Nama Site"] = df["Site Name"]
+            for extra_cat in ["Satellite/MW Brand", "Penyedia Transmisi", "Spotbeam/POI"]:
+                if extra_cat not in df.columns:
+                    df[extra_cat] = "-"
+            dfs.append(df)
+        except Exception as e:
+            print(f"[VSAT LOAD ERROR] {filepath}: {e}")
+            continue
+
+    if not dfs:
+        return pd.DataFrame()
+
+    full_v = pd.concat(dfs, ignore_index=True)
+    del dfs
+    gc.collect()
+
+    full_v["Date_Parsed"] = pd.to_datetime(full_v["Local Date"], errors="coerce")
+    full_v.drop(columns=["Local Date"], inplace=True, errors="ignore")
+    full_v["Year"] = full_v["Date_Parsed"].dt.year.fillna(0).astype("int16")
+    full_v["Month_Sort"] = (full_v["Year"].astype("int32") * 100) + full_v["Date_Parsed"].dt.month.fillna(0).astype("int32")
+    full_v["Month_Label"] = full_v["Date_Parsed"].dt.strftime("%b %Y")
+
+    w_sort, _, w_code, w_label = build_sun_sat_week_cols(full_v["Date_Parsed"])
+    full_v["Week_Sort"] = w_sort
+    full_v["Week_Short"] = w_code
+    full_v["Week_Label"] = w_label
+
+    skip_num = set(VSAT_CAT_COLS) | {"Date_Parsed", "Year", "Month_Sort", "Week_Sort"}
+    for col in full_v.columns:
+        if col not in skip_num:
+            full_v[col] = pd.to_numeric(full_v[col], errors="coerce").astype("float32")
+
+    for c in VSAT_CAT_COLS:
+        if c in full_v.columns:
+            full_v[c] = full_v[c].fillna("-").astype("category")
+
+    gc.collect()
+    return full_v
 
 # ---------------------------------------------------------
 # 4A. POWER SYSTEM WEEKLY HOURLY LOADER

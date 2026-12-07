@@ -2373,7 +2373,7 @@ with tab_site:
 # TAB 3: DATA VSAT MONITORING (DI SEBELAH SITE-LEVEL KPI)
 # =========================================================
 with tab_vsat:
-    if raw_vsat_df.empty:
+    if not isinstance(raw_vsat_df, pd.DataFrame) or raw_vsat_df.empty:
         st.warning(
             f"Data VSAT belum ditemukan di folder **`{VSAT_DATA_FOLDER}/`** (contoh: `2026_11_November_Daily_VSAT.csv`). "
             f"Silakan buat folder `{VSAT_DATA_FOLDER}/` dan masukkan file CSV VSAT harian."

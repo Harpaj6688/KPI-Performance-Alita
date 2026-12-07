@@ -1371,14 +1371,25 @@ if "selected_kahar" not in locals():
     selected_kahar = kahar_list if "kahar_list" in locals() else [] 
 
 mask_global = (
-    df_year["Month_Label"].astype(str).isin(selected_months)
-    & df_year["Provinsi"].astype(str).isin(selected_provs)
-    & df_year["Satellite/MW Brand"].astype(str).isin(selected_brands)
-    & df_year["Status"].astype(str).isin(selected_status)
-    & df_year["Status Kahar"].astype(str).isin(selected_kahar)
-)
+if df_year.empty:
+    st.warning("Tidak ada data KPI untuk tahun yang dipilih.")
+    st.stop()
+
+m_month = df_year["Month_Label"].astype(str).isin(selected_months) if selected_months else pd.Series(True, index=df_year.index)
+m_prov = df_year["Provinsi"].astype(str).isin(selected_provs) if selected_provs else pd.Series(True, index=df_year.index)
+m_brand = df_year["Satellite/MW Brand"].astype(str).isin(selected_brands) if selected_brands else pd.Series(True, index=df_year.index)
+m_status = df_year["Status"].astype(str).isin(selected_status) if selected_status else pd.Series(True, index=df_year.index)
+m_kahar = df_year["Status Kahar"].astype(str).isin(selected_kahar) if selected_kahar else pd.Series(True, index=df_year.index)
+
+mask_global = m_month & m_prov & m_brand & m_status & m_kahar
 if selected_kabs:
     mask_global = mask_global & df_year["Kab/Kota"].astype(str).isin(selected_kabs)
+
+filtered_df = df_year[mask_global]
+if filtered_df.empty:
+    st.warning("Tidak ada data yang sesuai dengan kombinasi filter saat ini.")
+    st.stop()
+
 
 filtered_df = df_year[mask_global]
 if filtered_df.empty:

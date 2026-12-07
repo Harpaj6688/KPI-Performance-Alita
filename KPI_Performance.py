@@ -13,6 +13,11 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+
 
 # ---------------------------------------------------------
 # 1. PAGE CONFIG & COMPACT STYLING

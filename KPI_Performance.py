@@ -3214,10 +3214,21 @@ with tab_power:
 
         # --- ALERT TABLES: LOW CHARGING (< 500 WATT) & LOW SOC (< 20%) ---
         st.divider()
-        st.subheader("🚨 Power System Anomaly & Alert Tables (Low Charging < 500W & Low SOC < 20%)")
+        st.subheader("🚨 Power System Anomaly & Alert Tables (Low Charging, Low SOC, Low Voltage & UNMON)")
+
+        # Hitung tegangan minimum lintas Battery Voltage 1/2/3 & Bus Voltage
+        volt_candidates = [
+            c for c in ["Battery Voltage 1 (V)", "Battery Voltage 2 (V)", "Battery Voltage 3 (V)", "Bus Voltage (V)"]
+            if c in p_dt_df.columns
+        ]
+        p_alert_src = p_dt_df.copy()
+        p_alert_src["Min_Volt_Any"] = (
+            p_alert_src[volt_candidates].min(axis=1, skipna=True)
+            if volt_candidates else pd.Series(float("nan"), index=p_alert_src.index)
+        )
 
         p_site_alert = (
-            p_dt_df.groupby(
+            p_alert_src.groupby(
                 ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"],
                 as_index=False,
                 observed=True,
@@ -3230,6 +3241,7 @@ with tab_power:
                 Avg_PV_V1=("PV Voltage 1 (V)", "mean"),
                 Avg_PV_V2=("PV Voltage 2 (V)", "mean"),
                 Min_Batt_V=("Battery Voltage 1 (V)", "min"),
+                Min_Volt_V=("Min_Volt_Any", "min"),
                 Avg_Bus_V=("Bus Voltage (V)", "mean"),
                 Min_SOC_Pct=("Battery SOC (%)", "min"),
                 Avg_SOC_Pct=("Battery SOC (%)", "mean"),
@@ -3251,6 +3263,83 @@ with tab_power:
             .round(2)
         )
 
+        # 1) Table Low Voltage (< 48V) -> insert kolom Remarks = "Low Voltage"
+        low_volt_df = (
+            p_site_alert[p_site_alert["Min_Volt_V"].notna() & (p_site_alert["Min_Volt_V"] < 48.0)]
+            .sort_values("Min_Volt_V", ascending=True)
+            .round(2)
+            .copy()
+        )
+        if not low_volt_df.empty:
+            low_volt_df.insert(3, "Remarks", "Low Voltage")
+
+        # 2) Table UNMON -> site yang tidak ada datanya di raw data power repository per Week / Bulan
+        unmon_mode_col1, unmon_mode_col2 = st.columns([1.2, 2.8])
+        with unmon_mode_col1:
+            unmon_period_mode = st.selectbox(
+                "🗓️ Cek UNMON Per:",
+                ["Week", "Month", "Selected Date Range"],
+                index=0,
+                key="power_unmon_period_mode",
+            )
+
+        # Master site referensi dari repository power (dan fallback KPI jika perlu)
+        master_pwr_sites = (
+            raw_power_df[["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"]]
+            .drop_duplicates(subset=["ID Site"])
+            .copy()
+        )
+        for c_str in ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"]:
+            master_pwr_sites[c_str] = master_pwr_sites[c_str].astype(str).str.strip()
+
+        if selected_provs:
+            master_pwr_sites = master_pwr_sites[master_pwr_sites["Provinsi"].isin(selected_provs)]
+        if selected_kabs:
+            master_pwr_sites = master_pwr_sites[master_pwr_sites["Kab/Kota"].isin(selected_kabs)]
+        if selected_brands:
+            master_pwr_sites = master_pwr_sites[master_pwr_sites["Satellite/MW Brand"].isin(selected_brands + ["-"])]
+
+        if unmon_period_mode == "Week":
+            wk_opts = (
+                raw_power_df[["Week_Sort", "Week_Label"]]
+                .dropna()
+                .drop_duplicates()
+                .sort_values("Week_Sort", ascending=False)["Week_Label"]
+                .astype(str)
+                .tolist()
+            )
+            default_wk = [w for w in wk_opts if w in set(p_dt_df["Week_Label"].astype(str))] or (wk_opts[:1] if wk_opts else [])
+            with unmon_mode_col2:
+                sel_unmon_wks = st.multiselect("Pilih Week Power:", wk_opts, default=default_wk, key="power_unmon_weeks")
+            monitored_df = raw_power_df[raw_power_df["Week_Label"].astype(str).isin(sel_unmon_wks)] if sel_unmon_wks else raw_power_df.iloc[0:0]
+            unmon_period_label = ", ".join(sel_unmon_wks) if sel_unmon_wks else "-"
+        elif unmon_period_mode == "Month":
+            mo_opts = (
+                raw_power_df[["Month_Sort", "Month_Label"]]
+                .dropna()
+                .drop_duplicates()
+                .sort_values("Month_Sort", ascending=False)["Month_Label"]
+                .astype(str)
+                .tolist()
+            )
+            default_mo = [m for m in mo_opts if m in set(p_dt_df["Month_Label"].astype(str))] or (mo_opts[:1] if mo_opts else [])
+            with unmon_mode_col2:
+                sel_unmon_mos = st.multiselect("Pilih Bulan Power:", mo_opts, default=default_mo, key="power_unmon_months")
+            monitored_df = raw_power_df[raw_power_df["Month_Label"].astype(str).isin(sel_unmon_mos)] if sel_unmon_mos else raw_power_df.iloc[0:0]
+            unmon_period_label = ", ".join(sel_unmon_mos) if sel_unmon_mos else "-"
+        else:
+            with unmon_mode_col2:
+                st.caption(f"Menggunakan rentang tanggal aktif: **{pd_s} s/d {pd_e}**")
+            monitored_df = p_dt_df
+            unmon_period_label = f"{pd_s} to {pd_e}"
+
+        monitored_sids = set(monitored_df["ID Site"].astype(str).str.strip().unique()) if not monitored_df.empty else set()
+        unmon_df = master_pwr_sites[~master_pwr_sites["ID Site"].isin(monitored_sids)].sort_values(["Provinsi", "ID Site"]).copy()
+        if not unmon_df.empty:
+            unmon_df["Periode"] = unmon_period_label
+            unmon_df["Remarks"] = "UNMON"
+
+        # --- ROW 1: LOW CHARGING (< 500W) & LOW SOC (< 20%) ---
         al_left, al_right = st.columns(2)
         with al_left:
             with st.container(border=True):
@@ -3306,7 +3395,60 @@ with tab_power:
                     ]
                     st.dataframe(low_soc_df[ls_cols], use_container_width=True, hide_index=True, height=310)
 
-        del pts_df, p_site_alert
+        # --- ROW 2: LOW VOLTAGE (< 48V) & UNMON SITES ---
+        al2_left, al2_right = st.columns(2)
+        with al2_left:
+            with st.container(border=True):
+                h_lv1, h_lv2 = st.columns([3.2, 1.0])
+                with h_lv1:
+                    st.markdown(
+                        f"<div style='font-size:0.86rem;font-weight:700;padding-top:3px;'>"
+                        f"🔋 Low Voltage Sites (&lt; 48V) — {len(low_volt_df)} Site</div>",
+                        unsafe_allow_html=True,
+                    )
+                with h_lv2:
+                    st.download_button(
+                        "📥 CSV",
+                        data=low_volt_df.to_csv(index=False).encode("utf-8"),
+                        file_name=f"Low_Voltage_48V_Sites_{pd_s}_{pd_e}.csv",
+                        mime="text/csv",
+                        disabled=low_volt_df.empty,
+                        key="dl_low_voltage_csv",
+                    )
+                if low_volt_df.empty:
+                    st.success("Tidak ada site dengan tegangan < 48V pada periode ini.")
+                else:
+                    lv_cols = [
+                        "Provinsi", "ID Site", "Nama Site", "Remarks", "Min_Volt_V",
+                        "Min_Batt_V", "Avg_Bus_V", "Min_SOC_Pct", "Avg_Charging_W",
+                    ]
+                    st.dataframe(low_volt_df[lv_cols], use_container_width=True, hide_index=True, height=310)
+
+        with al2_right:
+            with st.container(border=True):
+                h_un1, h_un2 = st.columns([3.2, 1.0])
+                with h_un1:
+                    st.markdown(
+                        f"<div style='font-size:0.86rem;font-weight:700;padding-top:3px;'>"
+                        f"📭 UNMON Sites (No Power Data) — {len(unmon_df)} Site</div>",
+                        unsafe_allow_html=True,
+                    )
+                with h_un2:
+                    st.download_button(
+                        "📥 CSV",
+                        data=unmon_df.to_csv(index=False).encode("utf-8"),
+                        file_name=f"Unmon_Power_Sites_{unmon_period_mode}.csv",
+                        mime="text/csv",
+                        disabled=unmon_df.empty,
+                        key="dl_unmon_power_csv",
+                    )
+                if unmon_df.empty:
+                    st.success(f"Semua site pada repository ter-monitoring pada periode ({unmon_period_label}).")
+                else:
+                    un_cols = ["Provinsi", "Kab/Kota", "ID Site", "Nama Site", "Satellite/MW Brand", "Periode", "Remarks"]
+                    st.dataframe(unmon_df[un_cols], use_container_width=True, hide_index=True, height=310)
+
+        del pts_df, p_site_alert, p_alert_src
         gc.collect()
 
 

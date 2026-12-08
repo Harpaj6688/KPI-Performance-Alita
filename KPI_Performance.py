@@ -3214,10 +3214,13 @@ with tab_power:
 
         # --- ALERT TABLES: LOW CHARGING (< 500 WATT) & LOW SOC (< 20%) ---
       # ---------------------------------------------------------
-        # REVISI ALERT TABLES: LOW CHARGING, LOW SOC, LOW BATT VOLTAGE (<48V) & UNMON
+    # ---------------------------------------------------------
+        # REVISI ALERT TABLES: LOW CHARGING, LOW SOC, LOW BATT VOLTAGE (00:01-06:00 <48V) & UNMON
         # ---------------------------------------------------------
+        import datetime as _dt
+
         st.divider()
-        st.subheader("🚨 Power System Anomaly & Alert Tables (Low Charging, Low SOC, Low Voltage & UNMON)")
+        st.subheader("🚨 Power System Anomaly & Alert Tables (Low Charging, Low SOC, Low Voltage 00:01–06:00 & UNMON)")
 
         batt_volt_cols = [
             c for c in ["Battery Voltage 1 (V)", "Battery Voltage 2 (V)", "Battery Voltage 3 (V)"]
@@ -3232,6 +3235,7 @@ with tab_power:
             p_alert_src["Batt_Volt_Row_Min"] = pd.Series(float("nan"), index=p_alert_src.index)
             p_alert_src["Batt_Volt_Row_Avg"] = pd.Series(float("nan"), index=p_alert_src.index)
 
+        # Agregasi umum (Low Charging & Low SOC)
         p_site_alert = (
             p_alert_src.groupby(
                 ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"],
@@ -3245,8 +3249,6 @@ with tab_power:
                 Avg_Chg1_A=("Charging 1 (Ampere)", "mean"),
                 Avg_PV_V1=("PV Voltage 1 (V)", "mean"),
                 Avg_PV_V2=("PV Voltage 2 (V)", "mean"),
-                Min_Batt_V=("Batt_Volt_Row_Min", "min"),
-                Avg_Batt_V=("Batt_Volt_Row_Avg", "mean"),
                 Avg_Bus_V=("Bus Voltage (V)", "mean"),
                 Min_SOC_Pct=("Battery SOC (%)", "min"),
                 Avg_SOC_Pct=("Battery SOC (%)", "mean"),
@@ -3256,6 +3258,40 @@ with tab_power:
         )
         for c_str in ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"]:
             p_site_alert[c_str] = p_site_alert[c_str].astype(str)
+
+        # Agregasi khusus Battery Voltage pada window jam 00:01 s/d 06:00
+        t_win_start = _dt.time(0, 1)
+        t_win_end = _dt.time(6, 0)
+        p_batt_win_src = p_alert_src[
+            p_alert_src["DateTime_Parsed"].notna()
+            & p_alert_src["DateTime_Parsed"].dt.time.between(t_win_start, t_win_end, inclusive="both")
+        ].copy()
+
+        if not p_batt_win_src.empty:
+            p_batt_win_agg = (
+                p_batt_win_src.groupby(
+                    ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"],
+                    as_index=False,
+                    observed=True,
+                )
+                .agg(
+                    Night_Samples_00_06=("DateTime_Parsed", "nunique"),
+                    Min_Batt_V=("Batt_Volt_Row_Min", "min"),
+                    Avg_Batt_V=("Batt_Volt_Row_Avg", "mean"),
+                    Night_Bus_V=("Bus Voltage (V)", "mean"),
+                    Night_Min_SOC_Pct=("Battery SOC (%)", "min"),
+                    Night_Avg_Chg_W=("Total_Charging_Watt", "mean"),
+                )
+            )
+            for c_str in ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"]:
+                p_batt_win_agg[c_str] = p_batt_win_agg[c_str].astype(str)
+        else:
+            p_batt_win_agg = pd.DataFrame(
+                columns=[
+                    "Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand",
+                    "Night_Samples_00_06", "Min_Batt_V", "Avg_Batt_V", "Night_Bus_V", "Night_Min_SOC_Pct", "Night_Avg_Chg_W",
+                ]
+            )
 
         low_chg_df = (
             p_site_alert[p_site_alert["Avg_Charging_W"].notna() & (p_site_alert["Avg_Charging_W"] < 500.0)]
@@ -3268,15 +3304,16 @@ with tab_power:
             .round(2)
         )
 
-        # Low Voltage murni dari Battery Voltage (< 48V)
+        # Low Voltage (< 48V) khusus jam 00:01 - 06:00
         low_volt_df = (
-            p_site_alert[p_site_alert["Min_Batt_V"].notna() & (p_site_alert["Min_Batt_V"] < 48.0)]
+            p_batt_win_agg[p_batt_win_agg["Min_Batt_V"].notna() & (p_batt_win_agg["Min_Batt_V"] < 48.0)]
             .sort_values("Min_Batt_V", ascending=True)
             .round(2)
             .copy()
         )
         if not low_volt_df.empty:
-            low_volt_df["Remarks"] = "Low Voltage"
+            low_volt_df["Window_00_06"] = "00:01–06:00"
+            low_volt_df["Remarks"] = "Low Voltage (00:01–06:00)"
 
         # ---------------------------------------------------------
         # FILTER PERIODE UNMON: Day, Week, Month, Custom Date
@@ -3420,11 +3457,11 @@ with tab_power:
                 else:
                     ls_cols = [
                         "Provinsi", "ID Site", "Nama Site", "Min_SOC_Pct", "Avg_SOC_Pct",
-                        "Min_Batt_V", "Avg_Bus_V", "Avg_Charging_W", "Avg_BTS_W", "Avg_Trans_W",
+                        "Avg_Bus_V", "Avg_Charging_W", "Avg_BTS_W", "Avg_Trans_W",
                     ]
                     st.dataframe(low_soc_df[ls_cols], use_container_width=True, hide_index=True, height=310)
 
-        # --- ROW 2: LOW VOLTAGE (< 48V) & UNMON SITES ---
+        # --- ROW 2: LOW VOLTAGE (00:01-06:00 <48V) & UNMON SITES ---
         al2_left, al2_right = st.columns(2)
         with al2_left:
             with st.container(border=True):
@@ -3432,24 +3469,24 @@ with tab_power:
                 with h_lv1:
                     st.markdown(
                         f"<div style='font-size:0.86rem;font-weight:700;padding-top:3px;'>"
-                        f"🔋 Low Voltage Sites (Batt &lt; 48V) — {len(low_volt_df)} Site</div>",
+                        f"🔋 Low Voltage Sites (00:01–06:00, Batt &lt; 48V) — {len(low_volt_df)} Site</div>",
                         unsafe_allow_html=True,
                     )
                 with h_lv2:
                     st.download_button(
                         "📥 CSV",
                         data=low_volt_df.to_csv(index=False).encode("utf-8"),
-                        file_name=f"Low_Battery_Voltage_48V_Sites_{pd_s}_{pd_e}.csv",
+                        file_name=f"Low_Battery_Voltage_48V_0001_0600_{pd_s}_{pd_e}.csv",
                         mime="text/csv",
                         disabled=low_volt_df.empty,
                         key="dl_low_voltage_csv",
                     )
                 if low_volt_df.empty:
-                    st.success("Tidak ada site dengan Battery Voltage < 48V pada periode ini.")
+                    st.success("Tidak ada site dengan Battery Voltage < 48V pada rentang jam 00:01–06:00 di periode ini.")
                 else:
                     lv_cols = [
                         "Provinsi", "ID Site", "Nama Site", "Remarks", "Min_Batt_V",
-                        "Avg_Batt_V", "Avg_Bus_V", "Min_SOC_Pct", "Avg_Charging_W",
+                        "Avg_Batt_V", "Night_Bus_V", "Night_Min_SOC_Pct", "Night_Samples_00_06",
                     ]
                     st.dataframe(low_volt_df[lv_cols], use_container_width=True, hide_index=True, height=310)
 
@@ -3477,9 +3514,8 @@ with tab_power:
                     un_cols = ["Provinsi", "Kab/Kota", "ID Site", "Nama Site", "Satellite/MW Brand", "Periode", "Remarks"]
                     st.dataframe(unmon_df[un_cols], use_container_width=True, hide_index=True, height=310)
 
-        del pts_df, p_site_alert, p_alert_src
+        del pts_df, p_site_alert, p_alert_src, p_batt_win_src, p_batt_win_agg
         gc.collect()
-
 
 # =========================================================
 # TAB 4: ANALISA KPI, TIMING ADVANCE & G-NET TILT SIMULATOR

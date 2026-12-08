@@ -2903,8 +2903,6 @@ with tab_vsat:
         gc.collect()
 
 
-
-
 # =========================================================
 # TAB 3B: POWER SYSTEM MONITORING (HOURLY / DAY / WEEK / MONTH / YEAR)
 # =========================================================
@@ -3049,7 +3047,7 @@ with tab_power:
         st.markdown(render_collab_banner("POWER SYSTEM & SOLAR RECTIFIER MONITORING — PAKET 6", p_banner_meta), unsafe_allow_html=True)
         st.info(f"**Scope Grafik Power:** {p_scope_title}")
 
-# --- SCOREBOARD RINGKASAN POWER SYSTEM (URUTAN SESUAI CHART) ---
+        # --- SCOREBOARD RINGKASAN POWER SYSTEM (URUTAN SESUAI CHART) ---
         def _safe_mean(s: pd.Series) -> float:
             v = s.dropna()
             return float(v.mean()) if not v.empty else float("nan")
@@ -3116,7 +3114,13 @@ with tab_power:
         )
         del pts_tmp
 
-        def _render_power_multi_chart(df_p: pd.DataFrame, series_cfg: list[tuple[str, str, str]], title_txt: str, y_unit: str, ref_line: float | None = None):
+        def _render_power_multi_chart(
+            df_p: pd.DataFrame,
+            series_cfg: list[tuple[str, str, str]],
+            title_txt: str,
+            y_unit: str,
+            ref_line: float | None = None,
+        ):
             fig_pw = go.Figure()
             for col_name, legend_name, hex_color in series_cfg:
                 if col_name in df_p.columns and df_p[col_name].notna().any():
@@ -3161,9 +3165,8 @@ with tab_power:
             with st.container(border=True):
                 st.plotly_chart(fig_pw, use_container_width=True)
 
-   # --- 9 CHARTS POWER SYSTEM (URUTAN ATAS KE BAWAH + THRESHOLD BATTERY 48V) ---
+        # --- 9 CHARTS POWER SYSTEM (URUTAN ATAS KE BAWAH + THRESHOLD BATTERY 48V) ---
         power_chart_specs = [
-            # Row 1: Busbar Voltage (V), Battery SOC (%), Battery Voltage (V) [Threshold 48V]
             ([("Bus Voltage (V)", "Busbar Voltage", "#4E79A7")], f"Busbar Voltage (V) — {p_suffix}", "V", None),
             ([("Battery SOC (%)", "Battery SOC", "#16A34A")], f"Battery SOC (%) — {p_suffix}", "%", 20.0),
             (
@@ -3176,7 +3179,6 @@ with tab_power:
                 "V",
                 48.0,
             ),
-            # Row 2: BTS Power (Watt), Trans Power (Watt), PV Current (1/2/3)
             ([("BTS Power (Watt)", "BTS Power", "#1B3281")], f"BTS Power (Watt) — {p_suffix}", "Watt", None),
             ([("Trans Power (Watt)", "Trans Power", "#F37021")], f"Trans Power (Watt) — {p_suffix}", "Watt", None),
             (
@@ -3189,7 +3191,6 @@ with tab_power:
                 "A",
                 None,
             ),
-            # Row 3: PV Voltage (1/2/3), Charging 1 (Ampere), Charging 2 (Ampere)
             (
                 [
                     ("PV Voltage 1 (V)", "PV Volt 1", "#1B3281"),
@@ -3212,10 +3213,8 @@ with tab_power:
 
         st.markdown('<div id="power-capture-end"></div>', unsafe_allow_html=True)
 
-        # --- ALERT TABLES: LOW CHARGING (< 500 WATT) & LOW SOC (< 20%) ---
-      # ---------------------------------------------------------
-    # ---------------------------------------------------------
-        # REVISI ALERT TABLES: LOW CHARGING, LOW SOC, LOW BATT VOLTAGE (00:01-06:00 <48V) & UNMON
+        # ---------------------------------------------------------
+        # ALERT TABLES: LOW CHARGING, LOW SOC, LOW BATT VOLTAGE (00:01-06:00 <48V) & UNMON
         # ---------------------------------------------------------
         import datetime as _dt
 
@@ -3235,7 +3234,6 @@ with tab_power:
             p_alert_src["Batt_Volt_Row_Min"] = pd.Series(float("nan"), index=p_alert_src.index)
             p_alert_src["Batt_Volt_Row_Avg"] = pd.Series(float("nan"), index=p_alert_src.index)
 
-        # Agregasi umum (Low Charging & Low SOC)
         p_site_alert = (
             p_alert_src.groupby(
                 ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"],
@@ -3259,7 +3257,6 @@ with tab_power:
         for c_str in ["Provinsi", "Kab/Kota", "ID Site", "ID Site Opsel", "Nama Site", "Satellite/MW Brand"]:
             p_site_alert[c_str] = p_site_alert[c_str].astype(str)
 
-        # Agregasi khusus Battery Voltage pada window jam 00:01 s/d 06:00
         t_win_start = _dt.time(0, 1)
         t_win_end = _dt.time(6, 0)
         p_batt_win_src = p_alert_src[
@@ -3303,8 +3300,6 @@ with tab_power:
             .sort_values("Min_SOC_Pct", ascending=True)
             .round(2)
         )
-
-        # Low Voltage (< 48V) khusus jam 00:01 - 06:00
         low_volt_df = (
             p_batt_win_agg[p_batt_win_agg["Min_Batt_V"].notna() & (p_batt_win_agg["Min_Batt_V"] < 48.0)]
             .sort_values("Min_Batt_V", ascending=True)
@@ -3315,9 +3310,7 @@ with tab_power:
             low_volt_df["Window_00_06"] = "00:01–06:00"
             low_volt_df["Remarks"] = "Low Voltage (00:01–06:00)"
 
-        # ---------------------------------------------------------
-        # FILTER PERIODE UNMON: Day, Week, Month, Custom Date
-        # ---------------------------------------------------------
+        # --- FILTER PERIODE UNMON ---
         unmon_mode_col1, unmon_mode_col2 = st.columns([1.25, 2.75])
         with unmon_mode_col1:
             unmon_period_mode = st.selectbox(
@@ -3346,9 +3339,14 @@ with tab_power:
 
         if unmon_period_mode == "Day":
             day_opts = sorted(raw_power_df["Date_Parsed"].dropna().dt.date.unique(), reverse=True)
-            default_day = vd_e if ("vd_e" in locals() and vd_e in day_opts) else (day_opts[0] if day_opts else p_max_d)
+            default_day = pd_e if pd_e in day_opts else (day_opts[0] if day_opts else p_max_d)
             with unmon_mode_col2:
-                sel_unmon_day = st.selectbox("Pilih Tanggal (Daily):", day_opts, index=day_opts.index(default_day) if default_day in day_opts else 0, key="power_unmon_day")
+                sel_unmon_day = st.selectbox(
+                    "Pilih Tanggal (Daily):",
+                    day_opts,
+                    index=day_opts.index(default_day) if default_day in day_opts else 0,
+                    key="power_unmon_day",
+                )
             monitored_df = raw_power_df[raw_power_df["Date_Parsed"].dt.date == sel_unmon_day]
             unmon_period_label = str(sel_unmon_day)
         elif unmon_period_mode == "Week":
@@ -3461,7 +3459,7 @@ with tab_power:
                     ]
                     st.dataframe(low_soc_df[ls_cols], use_container_width=True, hide_index=True, height=310)
 
-        # --- ROW 2: LOW VOLTAGE (00:01-06:00 <48V) & UNMON SITES ---
+        # --- ROW 2: LOW VOLTAGE (00:01-06:00 <48V) + KORELASI & UNMON SITES ---
         al2_left, al2_right = st.columns(2)
         with al2_left:
             with st.container(border=True):
@@ -3490,96 +3488,92 @@ with tab_power:
                     ]
                     st.dataframe(low_volt_df[lv_cols], use_container_width=True, hide_index=True, height=310)
 
-# ---------------------------------------------------------
-        # KORELASI LOW VOLTAGE (00:01-06:00, <48V) VS AVAILABILITY (<95%)
-        # ---------------------------------------------------------
-        kpi_corr_src = filtered_df[
-            (filtered_df["Date_Parsed"].dt.date >= pd_s)
-            & (filtered_df["Date_Parsed"].dt.date <= pd_e)
-        ]
-        if not kpi_corr_src.empty and not p_batt_win_agg.empty:
-            kpi_site_av = (
-                kpi_corr_src.groupby("Site ID", as_index=False, observed=True)
-                .agg(
-                    KPI_Avail_Num=("Availability Num", "sum"),
-                    KPI_Avail_Den=("Availability Denum", "sum"),
-                    KPI_Avail_Mean=("Availability (%)", "mean"),
-                    KPI_Down_Days=("Availability (%)", lambda s: int((s.fillna(0.0) == 0).sum())),
-                )
-            )
-            kpi_site_av["Site_ID_Key"] = kpi_site_av["Site ID"].astype(str).str.strip().str.upper()
-            kpi_site_av["KPI_Avail_Pct"] = (
-                (kpi_site_av["KPI_Avail_Num"] / kpi_site_av["KPI_Avail_Den"].replace(0, float("nan"))) * 100.0
-            ).fillna(kpi_site_av["KPI_Avail_Mean"]).round(2)
-
-            corr_df = p_batt_win_agg.copy()
-            corr_df["Site_ID_Key"] = corr_df["ID Site"].astype(str).str.strip().str.upper()
-            corr_df = pd.merge(
-                corr_df,
-                kpi_site_av[["Site_ID_Key", "KPI_Avail_Pct", "KPI_Down_Days"]],
-                on="Site_ID_Key",
-                how="left",
-            )
-            corr_df["Is_Low_Volt_00_06"] = corr_df["Min_Batt_V"].notna() & (corr_df["Min_Batt_V"] < 48.0)
-            corr_df["Is_Avail_Breach"] = corr_df["KPI_Avail_Pct"].notna() & (corr_df["KPI_Avail_Pct"] < sla_threshold)
-
-            lv_only_corr = corr_df[corr_df["Is_Low_Volt_00_06"]]
-            lv_and_breach = int(lv_only_corr["Is_Avail_Breach"].sum())
-            lv_and_ok = int((~lv_only_corr["Is_Avail_Breach"] & lv_only_corr["KPI_Avail_Pct"].notna()).sum())
-            breach_and_lv = int((corr_df["Is_Low_Volt_00_06"] & corr_df["Is_Avail_Breach"]).sum())
-            tot_avail_breach = int(corr_df["Is_Avail_Breach"].sum())
-
-            with st.container(border=True):
-                st.markdown(
-                    f"<div style='font-size:0.85rem;font-weight:700;margin-bottom:4px;'>"
-                    f"🔗 Korelasi Low Voltage (00:01–06:00, &lt;48V) vs KPI Availability (&lt;{sla_threshold:.0f}%)</div>",
-                    unsafe_allow_html=True,
-                )
-                kc1, kc2, kc3, kc4 = st.columns(4)
-                kc1.metric("Low Volt & Avail < SLA", f"{lv_and_breach} Site", f"dari {len(lv_only_corr)} site Low Volt", delta_color="inverse")
-                kc2.metric("Low Volt & Avail >= SLA", f"{lv_and_ok} Site", "Early warning (belum < SLA)", delta_color="off")
-                kc3.metric("Porsi Avail < SLA yg Low Volt", f"{breach_and_lv} / {tot_avail_breach}", "Site breach karena/saat Low Volt", delta_color="off")
-                pct_lv_breach = (lv_and_breach / len(lv_only_corr) * 100.0) if len(lv_only_corr) > 0 else 0.0
-                kc4.metric("Hit Rate Low Volt -> < SLA", f"{pct_lv_breach:.1f}%", f"Periode {pd_s} s/d {pd_e}", delta_color="off")
-
-                ct_tbl = pd.crosstab(
-                    corr_df["Is_Low_Volt_00_06"].map({True: "Batt < 48V (00:01–06:00)", False: "Batt >= 48V (00:01–06:00)"}),
-                    corr_df["Is_Avail_Breach"].map({True: f"Avail < {sla_threshold:.0f}%", False: f"Avail >= {sla_threshold:.0f}%"}),
-                    margins=True,
-                    margins_name="Total",
-                ).reset_index()
-
-                col_low_av = f"Avail < {sla_threshold:.0f}%"
-                col_high_av = f"Avail >= {sla_threshold:.0f}%"
-                for c_req in [col_low_av, col_high_av, "Total"]:
-                    if c_req not in ct_tbl.columns:
-                        ct_tbl[c_req] = 0
-
-                def _build_corr_analisa(row):
-                    grp = str(row.iloc[0])
-                    n_low = int(row[col_low_av])
-                    n_high = int(row[col_high_av])
-                    n_tot = int(row["Total"])
-                    pct_low = (n_low / n_tot * 100.0) if n_tot > 0 else 0.0
-                    if "Batt < 48V" in grp:
-                        return (
-                            f"{n_low}/{n_tot} site ({pct_low:.1f}%) ikut breach Avail < {sla_threshold:.0f}%; "
-                            f"{n_high} site ({100.0 - pct_low:.1f}%) masih aman (early warning / cek sensor batt)"
-                        )
-                    if "Batt >= 48V" in grp:
-                        return (
-                            f"{n_low}/{n_tot} site ({pct_low:.1f}%) breach Avail < {sla_threshold:.0f}% bukan karena low batt malam "
-                            f"(cek transmisi/VSAT/down mendadak)"
-                        )
-                    share_of_breach_pct = (n_low / max(tot_avail_breach, 1)) * 100.0
-                    return (
-                        f"Total {n_tot} site: {n_low} site Avail < {sla_threshold:.0f}% "
-                        f"({breach_and_lv}/{tot_avail_breach} = {share_of_breach_pct:.1f}% bertepatan dengan Batt < 48V)"
+            kpi_corr_src = filtered_df[
+                (filtered_df["Date_Parsed"].dt.date >= pd_s)
+                & (filtered_df["Date_Parsed"].dt.date <= pd_e)
+            ]
+            if not kpi_corr_src.empty and not p_batt_win_agg.empty:
+                kpi_site_av = (
+                    kpi_corr_src.groupby("Site ID", as_index=False, observed=True)
+                    .agg(
+                        KPI_Avail_Num=("Availability Num", "sum"),
+                        KPI_Avail_Den=("Availability Denum", "sum"),
+                        KPI_Avail_Mean=("Availability (%)", "mean"),
+                        KPI_Down_Days=("Availability (%)", lambda s: int((s.fillna(0.0) == 0).sum())),
                     )
+                )
+                kpi_site_av["Site_ID_Key"] = kpi_site_av["Site ID"].astype(str).str.strip().str.upper()
+                kpi_site_av["KPI_Avail_Pct"] = (
+                    (kpi_site_av["KPI_Avail_Num"] / kpi_site_av["KPI_Avail_Den"].replace(0, float("nan"))) * 100.0
+                ).fillna(kpi_site_av["KPI_Avail_Mean"]).round(2)
 
-                ct_tbl["Analisa"] = ct_tbl.apply(_build_corr_analisa, axis=1)
-                st.dataframe(ct_tbl, use_container_width=True, hide_index=True)
+                corr_df = p_batt_win_agg.copy()
+                corr_df["Site_ID_Key"] = corr_df["ID Site"].astype(str).str.strip().str.upper()
+                corr_df = pd.merge(
+                    corr_df,
+                    kpi_site_av[["Site_ID_Key", "KPI_Avail_Pct", "KPI_Down_Days"]],
+                    on="Site_ID_Key",
+                    how="left",
+                )
+                corr_df["Is_Low_Volt_00_06"] = corr_df["Min_Batt_V"].notna() & (corr_df["Min_Batt_V"] < 48.0)
+                corr_df["Is_Avail_Breach"] = corr_df["KPI_Avail_Pct"].notna() & (corr_df["KPI_Avail_Pct"] < sla_threshold)
 
+                lv_only_corr = corr_df[corr_df["Is_Low_Volt_00_06"]]
+                lv_and_breach = int(lv_only_corr["Is_Avail_Breach"].sum())
+                lv_and_ok = int((~lv_only_corr["Is_Avail_Breach"] & lv_only_corr["KPI_Avail_Pct"].notna()).sum())
+                breach_and_lv = int((corr_df["Is_Low_Volt_00_06"] & corr_df["Is_Avail_Breach"]).sum())
+                tot_avail_breach = int(corr_df["Is_Avail_Breach"].sum())
+
+                with st.container(border=True):
+                    st.markdown(
+                        f"<div style='font-size:0.85rem;font-weight:700;margin-bottom:4px;'>"
+                        f"🔗 Korelasi Low Voltage (00:01–06:00, &lt;48V) vs KPI Availability (&lt;{sla_threshold:.0f}%)</div>",
+                        unsafe_allow_html=True,
+                    )
+                    kc1, kc2, kc3, kc4 = st.columns(4)
+                    kc1.metric("Low Volt & Avail < SLA", f"{lv_and_breach} Site", f"dari {len(lv_only_corr)} site Low Volt", delta_color="inverse")
+                    kc2.metric("Low Volt & Avail >= SLA", f"{lv_and_ok} Site", "Early warning (belum < SLA)", delta_color="off")
+                    kc3.metric("Porsi Avail < SLA yg Low Volt", f"{breach_and_lv} / {tot_avail_breach}", "Site breach karena/saat Low Volt", delta_color="off")
+                    pct_lv_breach = (lv_and_breach / len(lv_only_corr) * 100.0) if len(lv_only_corr) > 0 else 0.0
+                    kc4.metric("Hit Rate Low Volt -> < SLA", f"{pct_lv_breach:.1f}%", f"Periode {pd_s} s/d {pd_e}", delta_color="off")
+
+                    ct_tbl = pd.crosstab(
+                        corr_df["Is_Low_Volt_00_06"].map({True: "Batt < 48V (00:01–06:00)", False: "Batt >= 48V (00:01–06:00)"}),
+                        corr_df["Is_Avail_Breach"].map({True: f"Avail < {sla_threshold:.0f}%", False: f"Avail >= {sla_threshold:.0f}%"}),
+                        margins=True,
+                        margins_name="Total",
+                    ).reset_index()
+
+                    col_low_av = f"Avail < {sla_threshold:.0f}%"
+                    col_high_av = f"Avail >= {sla_threshold:.0f}%"
+                    for c_req in [col_low_av, col_high_av, "Total"]:
+                        if c_req not in ct_tbl.columns:
+                            ct_tbl[c_req] = 0
+
+                    def _build_corr_analisa(row):
+                        grp = str(row.iloc[0])
+                        n_low = int(row[col_low_av])
+                        n_high = int(row[col_high_av])
+                        n_tot = int(row["Total"])
+                        pct_low = (n_low / n_tot * 100.0) if n_tot > 0 else 0.0
+                        if "Batt < 48V" in grp:
+                            return (
+                                f"{n_low}/{n_tot} site ({pct_low:.1f}%) ikut breach Avail < {sla_threshold:.0f}%; "
+                                f"{n_high} site ({100.0 - pct_low:.1f}%) masih aman (early warning / cek sensor batt)"
+                            )
+                        if "Batt >= 48V" in grp:
+                            return (
+                                f"{n_low}/{n_tot} site ({pct_low:.1f}%) breach Avail < {sla_threshold:.0f}% bukan karena low batt malam "
+                                f"(cek transmisi/VSAT/down mendadak)"
+                            )
+                        share_of_breach_pct = (n_low / max(tot_avail_breach, 1)) * 100.0
+                        return (
+                            f"Total {n_tot} site: {n_low} site Avail < {sla_threshold:.0f}% "
+                            f"({breach_and_lv}/{tot_avail_breach} = {share_of_breach_pct:.1f}% bertepatan dengan Batt < 48V)"
+                        )
+
+                    ct_tbl["Analisa"] = ct_tbl.apply(_build_corr_analisa, axis=1)
+                    st.dataframe(ct_tbl, use_container_width=True, hide_index=True)
 
         with al2_right:
             with st.container(border=True):
@@ -3607,6 +3601,7 @@ with tab_power:
 
         del pts_df, p_site_alert, p_alert_src, p_batt_win_src, p_batt_win_agg
         gc.collect()
+
 
 # =========================================================
 # TAB 4: ANALISA KPI, TIMING ADVANCE & G-NET TILT SIMULATOR

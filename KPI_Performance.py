@@ -3542,12 +3542,42 @@ with tab_power:
                 pct_lv_breach = (lv_and_breach / len(lv_only_corr) * 100.0) if len(lv_only_corr) > 0 else 0.0
                 kc4.metric("Hit Rate Low Volt -> < SLA", f"{pct_lv_breach:.1f}%", f"Periode {pd_s} s/d {pd_e}", delta_color="off")
 
-                ct_tbl = pd.crosstab(
+               ct_tbl = pd.crosstab(
                     corr_df["Is_Low_Volt_00_06"].map({True: "Batt < 48V (00:01–06:00)", False: "Batt >= 48V (00:01–06:00)"}),
                     corr_df["Is_Avail_Breach"].map({True: f"Avail < {sla_threshold:.0f}%", False: f"Avail >= {sla_threshold:.0f}%"}),
                     margins=True,
                     margins_name="Total",
                 ).reset_index()
+
+                col_low_av = f"Avail < {sla_threshold:.0f}%"
+                col_high_av = f"Avail >= {sla_threshold:.0f}%"
+                for c_req in [col_low_av, col_high_av, "Total"]:
+                    if c_req not in ct_tbl.columns:
+                        ct_tbl[c_req] = 0
+
+                def _build_corr_analisa(row):
+                    grp = str(row.iloc[0])
+                    n_low = int(row[col_low_av])
+                    n_high = int(row[col_high_av])
+                    n_tot = int(row["Total"])
+                    pct_low = (n_low / n_tot * 100.0) if n_tot > 0 else 0.0
+                    if "Batt < 48V" in grp:
+                        return (
+                            f"{n_low}/{n_tot} site ({pct_low:.1f}%) ikut breach Avail < {sla_threshold:.0f}%; "
+                            f"{n_high} site ({100.0 - pct_low:.1f}%) masih aman (early warning / cek sensor batt)"
+                        )
+                    if "Batt >= 48V" in grp:
+                        return (
+                            f"{n_low}/{n_tot} site ({pct_low:.1f}%) breach Avail < {sla_threshold:.0f}% bukan karena low batt malam "
+                            f"(cek transmisi/VSAT/down mendadak)"
+                        )
+                    share_of_breach_pct = (n_low / max(tot_avail_breach, 1)) * 100.0
+                    return (
+                        f"Total {n_tot} site: {n_low} site Avail < {sla_threshold:.0f}% "
+                        f"({breach_and_lv}/{tot_avail_breach} = {share_of_breach_pct:.1f}% bertepatan dengan Batt < 48V)"
+                    )
+
+                ct_tbl["Analisa"] = ct_tbl.apply(_build_corr_analisa, axis=1)
                 st.dataframe(ct_tbl, use_container_width=True, hide_index=True)
 
 

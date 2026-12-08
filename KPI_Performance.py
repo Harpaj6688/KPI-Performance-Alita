@@ -2992,28 +2992,24 @@ with tab_power:
         st.markdown(render_collab_banner("POWER SYSTEM & SOLAR RECTIFIER MONITORING — PAKET 6", p_banner_meta), unsafe_allow_html=True)
         st.info(f"**Scope Grafik Power:** {p_scope_title}")
 
-        # --- SCOREBOARD RINGKASAN POWER SYSTEM ---
+# --- SCOREBOARD RINGKASAN POWER SYSTEM (URUTAN SESUAI CHART) ---
         def _safe_mean(s: pd.Series) -> float:
             v = s.dropna()
             return float(v.mean()) if not v.empty else float("nan")
 
-        sb_chg_amp = _safe_mean(
-            p_scope_df["Charging 1 (Ampere)"].fillna(0.0)
-            + p_scope_df["Charging 2 (Ampere)"].fillna(0.0)
-            + p_scope_df["Charging 3 (Ampere)"].fillna(0.0)
-        )
-        sb_chg_watt = _safe_mean(p_scope_df["Total_Charging_Watt"])
+        sb_bus_v = _safe_mean(p_scope_df["Bus Voltage (V)"])
+        sb_soc = _safe_mean(p_scope_df["Battery SOC (%)"])
+        sb_batt_v = _safe_mean(p_scope_df[["Battery Voltage 1 (V)", "Battery Voltage 2 (V)", "Battery Voltage 3 (V)"]].mean(axis=1))
+        sb_bts_w = _safe_mean(p_scope_df["BTS Power (Watt)"])
+        sb_trans_w = _safe_mean(p_scope_df["Trans Power (Watt)"])
         sb_pv_curr = _safe_mean(
             p_scope_df["PV Current 1 (Ampere)"].fillna(0.0)
             + p_scope_df["PV Current 2 (Ampere)"].fillna(0.0)
             + p_scope_df["PV Current 3 (Ampere)"].fillna(0.0)
         )
         sb_pv_volt = _safe_mean(p_scope_df[["PV Voltage 1 (V)", "PV Voltage 2 (V)", "PV Voltage 3 (V)"]].mean(axis=1))
-        sb_batt_v = _safe_mean(p_scope_df[["Battery Voltage 1 (V)", "Battery Voltage 2 (V)", "Battery Voltage 3 (V)"]].mean(axis=1))
-        sb_bus_v = _safe_mean(p_scope_df["Bus Voltage (V)"])
-        sb_soc = _safe_mean(p_scope_df["Battery SOC (%)"])
-        sb_bts_w = _safe_mean(p_scope_df["BTS Power (Watt)"])
-        sb_trans_w = _safe_mean(p_scope_df["Trans Power (Watt)"])
+        sb_chg1_a = _safe_mean(p_scope_df["Charging 1 (Ampere)"])
+        sb_chg2_a = _safe_mean(p_scope_df["Charging 2 (Ampere)"])
 
         def _fmt_sb(val: float, unit: str, dec: int = 2) -> str:
             return "N/A" if pd.isna(val) else f"{val:,.{dec}f} {unit}"
@@ -3022,14 +3018,14 @@ with tab_power:
         for kw, kl, kv in zip(
             pk_cols,
             [
-                "Total Charging (A)", "Charging Power (W)", "Total PV Curr (A)",
-                "Avg PV Volt (V)", "Battery Volt (V)", "Busbar Volt (V)",
-                "Battery SOC (%)", "BTS Power (W)", "Trans Power (W)",
+                "Busbar Volt (V)", "Battery SOC (%)", "Battery Volt (V)",
+                "BTS Power (W)", "Trans Power (W)", "Total PV Curr (A)",
+                "Avg PV Volt (V)", "Charging 1 (A)", "Charging 2 (A)",
             ],
             [
-                _fmt_sb(sb_chg_amp, "A"), _fmt_sb(sb_chg_watt, "W", 1), _fmt_sb(sb_pv_curr, "A"),
-                _fmt_sb(sb_pv_volt, "V"), _fmt_sb(sb_batt_v, "V"), _fmt_sb(sb_bus_v, "V"),
-                _fmt_sb(sb_soc, "%", 1), _fmt_sb(sb_bts_w, "W", 1), _fmt_sb(sb_trans_w, "W", 1),
+                _fmt_sb(sb_bus_v, "V"), _fmt_sb(sb_soc, "%", 1), _fmt_sb(sb_batt_v, "V"),
+                _fmt_sb(sb_bts_w, "W", 1), _fmt_sb(sb_trans_w, "W", 1), _fmt_sb(sb_pv_curr, "A"),
+                _fmt_sb(sb_pv_volt, "V"), _fmt_sb(sb_chg1_a, "A"), _fmt_sb(sb_chg2_a, "A"),
             ],
         ):
             kw.metric(kl, kv)
@@ -3108,13 +3104,24 @@ with tab_power:
             with st.container(border=True):
                 st.plotly_chart(fig_pw, use_container_width=True)
 
-        # --- 9 CHARTS POWER SYSTEM ---
+   # --- 9 CHARTS POWER SYSTEM (URUTAN ATAS KE BAWAH + THRESHOLD BATTERY 48V) ---
         power_chart_specs = [
-            # Row 1: Charging 1, Charging 2, Charging 3 (Ampere) -> 3 Charts
-            ([("Charging 1 (Ampere)", "Charging 1", "#1B3281")], f"Charging 1 (Ampere) — {p_suffix}", "A", None),
-            ([("Charging 2 (Ampere)", "Charging 2", "#0F766E")], f"Charging 2 (Ampere) — {p_suffix}", "A", None),
-            ([("Charging 3 (Ampere)", "Charging 3", "#F37021")], f"Charging 3 (Ampere) — {p_suffix}", "A", None),
-            # Row 2: PV Current (1/2/3), PV Voltage (1/2/3), Battery Voltage (1/2/3) -> 3 Charts
+            # Row 1: Busbar Voltage (V), Battery SOC (%), Battery Voltage (V) [Threshold 48V]
+            ([("Bus Voltage (V)", "Busbar Voltage", "#4E79A7")], f"Busbar Voltage (V) — {p_suffix}", "V", None),
+            ([("Battery SOC (%)", "Battery SOC", "#16A34A")], f"Battery SOC (%) — {p_suffix}", "%", 20.0),
+            (
+                [
+                    ("Battery Voltage 1 (V)", "Batt Volt 1", "#1B3281"),
+                    ("Battery Voltage 2 (V)", "Batt Volt 2", "#0284C7"),
+                    ("Battery Voltage 3 (V)", "Batt Volt 3", "#16A34A"),
+                ],
+                f"Battery Voltage (V) — {p_suffix}",
+                "V",
+                48.0,
+            ),
+            # Row 2: BTS Power (Watt), Trans Power (Watt), PV Current (1/2/3)
+            ([("BTS Power (Watt)", "BTS Power", "#1B3281")], f"BTS Power (Watt) — {p_suffix}", "Watt", None),
+            ([("Trans Power (Watt)", "Trans Power", "#F37021")], f"Trans Power (Watt) — {p_suffix}", "Watt", None),
             (
                 [
                     ("PV Current 1 (Ampere)", "PV Curr 1", "#1B3281"),
@@ -3125,6 +3132,7 @@ with tab_power:
                 "A",
                 None,
             ),
+            # Row 3: PV Voltage (1/2/3), Charging 1 (Ampere), Charging 2 (Ampere)
             (
                 [
                     ("PV Voltage 1 (V)", "PV Volt 1", "#1B3281"),
@@ -3135,28 +3143,8 @@ with tab_power:
                 "V",
                 None,
             ),
-            (
-                [
-                    ("Battery Voltage 1 (V)", "Batt Volt 1", "#1B3281"),
-                    ("Battery Voltage 2 (V)", "Batt Volt 2", "#0284C7"),
-                    ("Battery Voltage 3 (V)", "Batt Volt 3", "#16A34A"),
-                ],
-                f"Battery Voltage (V) — {p_suffix}",
-                "V",
-                None,
-            ),
-            # Row 3: Busbar Voltage (V), Battery SOC (%), BTS & Trans Power (Watt) -> 3 Charts
-            ([("Bus Voltage (V)", "Busbar Voltage", "#4E79A7")], f"Busbar Voltage (V) — {p_suffix}", "V", None),
-            ([("Battery SOC (%)", "Battery SOC", "#16A34A")], f"Battery SOC (%) — {p_suffix}", "%", 20.0),
-            (
-                [
-                    ("BTS Power (Watt)", "BTS Power", "#1B3281"),
-                    ("Trans Power (Watt)", "Trans Power", "#F37021"),
-                ],
-                f"BTS & Trans Power (Watt) — {p_suffix}",
-                "Watt",
-                None,
-            ),
+            ([("Charging 1 (Ampere)", "Charging 1", "#1B3281")], f"Charging 1 (Ampere) — {p_suffix}", "A", None),
+            ([("Charging 2 (Ampere)", "Charging 2", "#0F766E")], f"Charging 2 (Ampere) — {p_suffix}", "A", None),
         ]
 
         for r_idx in range(0, 9, 3):

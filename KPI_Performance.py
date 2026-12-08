@@ -526,15 +526,32 @@ def resolve_kab_coord(kab_name: str, prov_name: str):
 
 
 def build_sun_sat_week_cols(dt_series: pd.Series):
-    """Low-memory Sunday–Saturday week builder without storing Period objects."""
-    offset = (dt_series.dt.weekday + 1) % 7
-    w_start = (dt_series - pd.to_timedelta(offset, unit="D")).dt.floor("D")
+    """Low-memory Sunday–Saturday week builder safe against NaT / Arrow <NA>."""
+    dt_clean = pd.to_datetime(dt_series, errors="coerce")
+    valid_mask = dt_clean.notna()
+
+    offset = ((dt_clean.dt.weekday + 1) % 7).fillna(0).astype("int64")
+    w_start = (dt_clean - pd.to_timedelta(offset, unit="D")).dt.floor("D")
     w_end = w_start + pd.Timedelta(days=6)
     mon_ref = w_start + pd.Timedelta(days=1)
-    w_code = mon_ref.dt.strftime("W%V")
-    w_year = mon_ref.dt.strftime("%G")
-    w_sort = (w_year.astype("int32") * 100) + mon_ref.dt.isocalendar().week.astype("int32")
-    w_label = w_year + "-" + w_code + " (" + w_start.dt.strftime("%d %b") + "–" + w_end.dt.strftime("%d %b)")
+
+    iso_cal = mon_ref.dt.isocalendar()
+    iso_year = pd.to_numeric(iso_cal.year, errors="coerce").fillna(0).astype("int32")
+    iso_week = pd.to_numeric(iso_cal.week, errors="coerce").fillna(0).astype("int32")
+
+    w_sort = (iso_year * 100) + iso_week
+    w_code = iso_week.map(lambda w: f"W{int(w):02d}" if w > 0 else "W00")
+    w_year_str = iso_year.map(lambda y: f"{int(y):04d}" if y > 0 else "0000")
+
+    start_str = w_start.dt.strftime("%d %b").fillna("-")
+    end_str = w_end.dt.strftime("%d %b").fillna("-")
+    w_label = w_year_str + "-" + w_code + " (" + start_str + "–" + end_str + ")"
+
+    w_sort = w_sort.where(valid_mask, 0).astype("int32")
+    w_start = w_start.where(valid_mask, pd.NaT)
+    w_code = w_code.where(valid_mask, "-").astype(str)
+    w_label = w_label.where(valid_mask, "-").astype(str)
+
     return w_sort, w_start, w_code, w_label
 
 
@@ -745,6 +762,8 @@ def load_all_vsat_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
                 low_memory=True,
             )
             df.columns = [c.strip() for c in df.columns]
+            if df.empty or "Local Date" not in df.columns:
+                continue
             if "ID Site" not in df.columns and "Site ID" in df.columns:
                 df["ID Site"] = df["Site ID"]
             if "ID Site Opsel" not in df.columns and "Site ID Opsel" in df.columns:
@@ -765,6 +784,36 @@ def load_all_vsat_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
     full_v = pd.concat(dfs, ignore_index=True)
     del dfs
     gc.collect()
+
+    full_v["Date_Parsed"] = pd.to_datetime(full_v["Local Date"], errors="coerce")
+    full_v.drop(columns=["Local Date"], inplace=True, errors="ignore")
+    full_v = full_v[full_v["Date_Parsed"].notna()].copy()
+    if full_v.empty:
+        return pd.DataFrame()
+
+    full_v["Year"] = pd.to_numeric(full_v["Date_Parsed"].dt.year, errors="coerce").fillna(0).astype("int16")
+    full_v["Month_Sort"] = (
+        (full_v["Year"].astype("int32") * 100)
+        + pd.to_numeric(full_v["Date_Parsed"].dt.month, errors="coerce").fillna(0).astype("int32")
+    )
+    full_v["Month_Label"] = full_v["Date_Parsed"].dt.strftime("%b %Y").fillna("-")
+
+    w_sort, _, w_code, w_label = build_sun_sat_week_cols(full_v["Date_Parsed"])
+    full_v["Week_Sort"] = w_sort
+    full_v["Week_Short"] = w_code
+    full_v["Week_Label"] = w_label
+
+    skip_num = set(VSAT_CAT_COLS) | {"Date_Parsed", "Year", "Month_Sort", "Week_Sort"}
+    for col in full_v.columns:
+        if col not in skip_num:
+            full_v[col] = pd.to_numeric(full_v[col], errors="coerce").astype("float32")
+
+    for c in VSAT_CAT_COLS:
+        if c in full_v.columns:
+            full_v[c] = full_v[c].astype(str).replace({"nan": "-", "None": "-", "": "-"}).astype("category")
+
+    gc.collect()
+    return full_v
 
     full_v["Date_Parsed"] = pd.to_datetime(full_v["Local Date"], errors="coerce")
     full_v.drop(columns=["Local Date"], inplace=True, errors="ignore")

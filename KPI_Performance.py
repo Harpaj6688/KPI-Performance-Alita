@@ -3542,7 +3542,7 @@ with tab_power:
                 pct_lv_breach = (lv_and_breach / len(lv_only_corr) * 100.0) if len(lv_only_corr) > 0 else 0.0
                 kc4.metric("Hit Rate Low Volt -> < SLA", f"{pct_lv_breach:.1f}%", f"Periode {pd_s} s/d {pd_e}", delta_color="off")
 
-               ct_tbl = pd.crosstab(
+                ct_tbl = pd.crosstab(
                     corr_df["Is_Low_Volt_00_06"].map({True: "Batt < 48V (00:01–06:00)", False: "Batt >= 48V (00:01–06:00)"}),
                     corr_df["Is_Avail_Breach"].map({True: f"Avail < {sla_threshold:.0f}%", False: f"Avail >= {sla_threshold:.0f}%"}),
                     margins=True,

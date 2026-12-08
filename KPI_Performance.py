@@ -3490,6 +3490,67 @@ with tab_power:
                     ]
                     st.dataframe(low_volt_df[lv_cols], use_container_width=True, hide_index=True, height=310)
 
+# ---------------------------------------------------------
+        # KORELASI LOW VOLTAGE (00:01-06:00, <48V) VS AVAILABILITY (<95%)
+        # ---------------------------------------------------------
+        kpi_corr_src = filtered_df[
+            (filtered_df["Date_Parsed"].dt.date >= pd_s)
+            & (filtered_df["Date_Parsed"].dt.date <= pd_e)
+        ]
+        if not kpi_corr_src.empty and not p_batt_win_agg.empty:
+            kpi_site_av = (
+                kpi_corr_src.groupby("Site ID", as_index=False, observed=True)
+                .agg(
+                    KPI_Avail_Num=("Availability Num", "sum"),
+                    KPI_Avail_Den=("Availability Denum", "sum"),
+                    KPI_Avail_Mean=("Availability (%)", "mean"),
+                    KPI_Down_Days=("Availability (%)", lambda s: int((s.fillna(0.0) == 0).sum())),
+                )
+            )
+            kpi_site_av["Site_ID_Key"] = kpi_site_av["Site ID"].astype(str).str.strip().str.upper()
+            kpi_site_av["KPI_Avail_Pct"] = (
+                (kpi_site_av["KPI_Avail_Num"] / kpi_site_av["KPI_Avail_Den"].replace(0, float("nan"))) * 100.0
+            ).fillna(kpi_site_av["KPI_Avail_Mean"]).round(2)
+
+            corr_df = p_batt_win_agg.copy()
+            corr_df["Site_ID_Key"] = corr_df["ID Site"].astype(str).str.strip().str.upper()
+            corr_df = pd.merge(
+                corr_df,
+                kpi_site_av[["Site_ID_Key", "KPI_Avail_Pct", "KPI_Down_Days"]],
+                on="Site_ID_Key",
+                how="left",
+            )
+            corr_df["Is_Low_Volt_00_06"] = corr_df["Min_Batt_V"].notna() & (corr_df["Min_Batt_V"] < 48.0)
+            corr_df["Is_Avail_Breach"] = corr_df["KPI_Avail_Pct"].notna() & (corr_df["KPI_Avail_Pct"] < sla_threshold)
+
+            lv_only_corr = corr_df[corr_df["Is_Low_Volt_00_06"]]
+            lv_and_breach = int(lv_only_corr["Is_Avail_Breach"].sum())
+            lv_and_ok = int((~lv_only_corr["Is_Avail_Breach"] & lv_only_corr["KPI_Avail_Pct"].notna()).sum())
+            breach_and_lv = int((corr_df["Is_Low_Volt_00_06"] & corr_df["Is_Avail_Breach"]).sum())
+            tot_avail_breach = int(corr_df["Is_Avail_Breach"].sum())
+
+            with st.container(border=True):
+                st.markdown(
+                    f"<div style='font-size:0.85rem;font-weight:700;margin-bottom:4px;'>"
+                    f"🔗 Korelasi Low Voltage (00:01–06:00, &lt;48V) vs KPI Availability (&lt;{sla_threshold:.0f}%)</div>",
+                    unsafe_allow_html=True,
+                )
+                kc1, kc2, kc3, kc4 = st.columns(4)
+                kc1.metric("Low Volt & Avail < SLA", f"{lv_and_breach} Site", f"dari {len(lv_only_corr)} site Low Volt", delta_color="inverse")
+                kc2.metric("Low Volt & Avail >= SLA", f"{lv_and_ok} Site", "Early warning (belum < SLA)", delta_color="off")
+                kc3.metric("Porsi Avail < SLA yg Low Volt", f"{breach_and_lv} / {tot_avail_breach}", "Site breach karena/saat Low Volt", delta_color="off")
+                pct_lv_breach = (lv_and_breach / len(lv_only_corr) * 100.0) if len(lv_only_corr) > 0 else 0.0
+                kc4.metric("Hit Rate Low Volt -> < SLA", f"{pct_lv_breach:.1f}%", f"Periode {pd_s} s/d {pd_e}", delta_color="off")
+
+                ct_tbl = pd.crosstab(
+                    corr_df["Is_Low_Volt_00_06"].map({True: "Batt < 48V (00:01–06:00)", False: "Batt >= 48V (00:01–06:00)"}),
+                    corr_df["Is_Avail_Breach"].map({True: f"Avail < {sla_threshold:.0f}%", False: f"Avail >= {sla_threshold:.0f}%"}),
+                    margins=True,
+                    margins_name="Total",
+                ).reset_index()
+                st.dataframe(ct_tbl, use_container_width=True, hide_index=True)
+
+
         with al2_right:
             with st.container(border=True):
                 h_un1, h_un2 = st.columns([3.2, 1.0])

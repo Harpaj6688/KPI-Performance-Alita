@@ -612,7 +612,7 @@ def build_sector_wedge_coords(lat: float, lon: float, azimuth: float, h_beam: fl
 # 4. FAST C-ENGINE MEMORY-OPTIMIZED DATA LOADERS
 # ---------------------------------------------------------
 DATA_FOLDER = "Data_KPI"
-CACHE_VERSION = "v31_vsat_unified_filter"
+CACHE_VERSION = "v32_vsat_dec_date_fix"
 
 NEEDED_KPI_COLS = {
     "Local Date", "Site ID", "Site ID Opsel", "Site Name",
@@ -785,7 +785,15 @@ def load_all_vsat_data_cached(file_sig: tuple, version: str) -> pd.DataFrame:
     del dfs
     gc.collect()
 
-    full_v["Date_Parsed"] = pd.to_datetime(full_v["Local Date"], errors="coerce")
+    raw_dt = full_v["Local Date"].astype(str).str.strip()
+    dt_parsed = pd.to_datetime(raw_dt, errors="coerce")
+    for fmt in ("%m/%d/%Y", "%d/%m/%Y", "%Y/%m/%d", "%Y-%m-%d", "%m-%d-%Y", "%d-%m-%Y"):
+        still_na = dt_parsed.isna() & full_v["Local Date"].notna()
+        if not still_na.any():
+            break
+        dt_parsed.loc[still_na] = pd.to_datetime(raw_dt[still_na], format=fmt, errors="coerce")
+
+    full_v["Date_Parsed"] = dt_parsed
     full_v.drop(columns=["Local Date"], inplace=True, errors="ignore")
     full_v = full_v[full_v["Date_Parsed"].notna()].copy()
     if full_v.empty:
@@ -1462,9 +1470,9 @@ with st.expander("🎛️ Filter Operasional Global", expanded=True):
     with tf4:
         selected_kabs = st.multiselect("Kab/Kota (Opsional)", avail_kabs, default=[], key="top_filter_kab")
 
-    brand_set = set(df_year["Satellite/MW Brand"].dropna().astype(str).unique().tolist())
-if isinstance(raw_vsat_df, pd.DataFrame) and not raw_vsat_df.empty and "Satellite/MW Brand" in raw_vsat_df.columns:
-    brand_set.update([b for b in raw_vsat_df["Satellite/MW Brand"].dropna().astype(str).unique() if b != "-"])
+brand_set = set(df_year["Satellite/MW Brand"].dropna().astype(str).unique().tolist())
+    if isinstance(raw_vsat_df, pd.DataFrame) and not raw_vsat_df.empty and "Satellite/MW Brand" in raw_vsat_df.columns:
+        brand_set.update([b for b in raw_vsat_df["Satellite/MW Brand"].dropna().astype(str).unique() if b != "-"])
     brands_all = sorted(brand_set)
     with tf5:
         selected_brands = st.multiselect("Satellite/MW Brand", brands_all, default=brands_all, key="top_filter_brand")

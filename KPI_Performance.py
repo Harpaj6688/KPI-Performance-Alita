@@ -1854,8 +1854,15 @@ def render_history_down_html(df_rows: pd.DataFrame, height_px: int = 212) -> str
 site_meta_df = (
     filtered_df[["Site ID", "Site ID Opsel", "Site Name", "Provinsi", "Kab/Kota", "Status", "Satellite/MW Brand"]]
     .drop_duplicates(subset=["Site ID"])
-    .astype(str)
+    .copy()
 )
+for _col in site_meta_df.columns:
+    site_meta_df[_col] = (
+        site_meta_df[_col]
+        .astype(str)
+        .replace({"nan": "-", "None": "-", "<NA>": "-", "nat": "-", "NaT": "-"})
+        .fillna("-")
+    )
 
 # ---------------------------------------------------------
 # 7. MAIN NAVIGATION TABS (VSAT DI SEBELAH SITE-LEVEL KPI)
@@ -2196,10 +2203,21 @@ with tab_site:
                 index=0,
                 key="site_filter_mode_selector",
             )
+        raw_site_labels = (
+            site_meta_df["Site ID"].astype(str)
+            + " | "
+            + site_meta_df["Site ID Opsel"].astype(str)
+            + " - "
+            + site_meta_df["Site Name"].astype(str)
+        ).tolist()
         site_options = ["ALL SITES (Aggregate Terfilter)"] + sorted(
-            (site_meta_df["Site ID"] + " | " + site_meta_df["Site ID Opsel"] + " - " + site_meta_df["Site Name"]).tolist()
+            str(x) for x in raw_site_labels if x is not None
         )
-        all_valid_site_ids = set(site_meta_df["Site ID"].astype(str).str.strip().str.upper().tolist())
+        all_valid_site_ids = set(
+            str(x).strip().upper()
+            for x in site_meta_df["Site ID"].tolist()
+            if x is not None
+        )
 
         if site_filter_mode == "Single Value":
             with ctrl3:
@@ -3661,8 +3679,15 @@ if tab_analisa is not None:
           with ac3:
               an_category = st.selectbox("📊 Filter Kategori:", ["All Categories", "Availability", "Accessibility", "Retainability"], index=0, key="an_category_sel")
           with ac4:
+              raw_an_site_labels = (
+                  site_meta_df["Site ID"].astype(str)
+                  + " | "
+                  + site_meta_df["Site ID Opsel"].astype(str)
+                  + " - "
+                  + site_meta_df["Site Name"].astype(str)
+              ).tolist()
               an_site_options = ["ALL SITES (Network Overview)"] + sorted(
-                  (site_meta_df["Site ID"] + " | " + site_meta_df["Site ID Opsel"] + " - " + site_meta_df["Site Name"]).tolist()
+                  str(x) for x in raw_an_site_labels if x is not None
               )
               an_selected_site = st.selectbox("🎯 Filter Site Level:", an_site_options, index=0, key="an_site_level_sel")
 

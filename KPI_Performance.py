@@ -2348,9 +2348,9 @@ with tab_site:
         ret_card_str = "N/A"
 
     s_payload_gb = site_df["Traffic/Payload (MB)"].fillna(0.0).sum() / 1024.0
-    s_dl_usr_thp = site_df["User Throughput DL (Mbps)"].fillna(0.0).mean()
-    s_dl_cell_thp = site_df["Cell Throughput DL (Mbps)"].fillna(0.0).mean()
-    s_dl_prb = site_df["DL PRB Utilization (%)"].fillna(0.0).mean()
+    s_dl_usr_thp = site_df["User Throughput DL (Mbps)"].mean()
+    s_dl_cell_thp = site_df["Cell Throughput DL (Mbps)"].mean()
+    s_dl_prb = site_df["DL PRB Utilization (%)"].mean()
     s_max_users = site_df["Max Active User"].fillna(0).max()
 
     if site_df["Raw_Avg_CQI"].notna().any():
@@ -2395,10 +2395,10 @@ with tab_site:
         "Ret_Den": site_df["Retainability Denum"].where(valid_ret_s, nan_val),
         "Max_User": site_df["Max Active User"].fillna(0),
         "Payload": site_df["Traffic/Payload (MB)"].fillna(0.0),
-        "DL_PRB": site_df["DL PRB Utilization (%)"].fillna(0.0),
-        "UL_PRB": site_df["UL PRB Utilization (%)"].fillna(0.0),
-        "Cell_DL": site_df["Cell Throughput DL (Mbps)"].fillna(0.0) if "Cell Throughput DL (Mbps)" in site_df.columns else 0.0,
-        "User_DL": site_df["User Throughput DL (Mbps)"].fillna(0.0) if "User Throughput DL (Mbps)" in site_df.columns else 0.0,
+        "DL_PRB": site_df["DL PRB Utilization (%)"],
+        "UL_PRB": site_df["UL PRB Utilization (%)"],
+        "Cell_DL": site_df["Cell Throughput DL (Mbps)"] if "Cell Throughput DL (Mbps)" in site_df.columns else float("nan"),
+        "User_DL": site_df["User Throughput DL (Mbps)"] if "User Throughput DL (Mbps)" in site_df.columns else float("nan"),
     })
 
     ts_df = ts_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True).agg(
@@ -2422,10 +2422,10 @@ with tab_site:
     ).fillna(0.0).round(3)
     ts_df["Retainability (%)"] = (ts_df["Ret_Num"] / ts_df["Ret_Den"].replace(0, nan_val) * 100).fillna(0.0).round(3)
     ts_df["Total Payload (GB)"] = ts_df["Total_Payload_GB"].fillna(0.0).round(2)
-    ts_df["DL PRB (%)"] = ts_df["DL_PRB"].fillna(0.0).round(2)
-    ts_df["UL PRB (%)"] = ts_df["UL_PRB"].fillna(0.0).round(2)
-    ts_df["Cell_DL_Thp_Plot"] = ts_df["Cell_DL_Thp"].fillna(0.0).round(2)
-    ts_df["User_DL_Thp_Plot"] = ts_df["User_DL_Thp"].fillna(0.0).round(2)
+    ts_df["DL PRB (%)"] = ts_df["DL_PRB"].round(2)
+    ts_df["UL PRB (%)"] = ts_df["UL_PRB"].round(2)
+    ts_df["Cell_DL_Thp_Plot"] = ts_df["Cell_DL_Thp"].round(2)
+    ts_df["User_DL_Thp_Plot"] = ts_df["User_DL_Thp"].round(2)
 
     def render_kpi_chart(df_plot, y_col, title_text, chart_type="line", baseline=None, y_fmt=".2f"):
         fig = go.Figure()

@@ -4629,42 +4629,109 @@ def _generate_imp_caption(summary_df, site_label, action_date, pre_s, pre_e, pos
     return "\n".join(lines)
 
 
-def _render_mini_chart_png(df_plot, y_col, title_text, action_lbl_str, chart_type="line", baseline=None):
-    """Render 1 chart KPI menjadi PNG tajam untuk ditaruh di grid 3x3 PPTX."""
-    fig, ax = plt.subplots(figsize=(3.2, 1.55), dpi=200)
+FOCUS_CAPTION_KPIS = {
+    "Availability (%)",
+    "Accessibility (%)",
+    "Retainability (%)",
+    "Max Active User",
+    "Total Payload (GB)",
+}
+
+
+def _generate_imp_caption(summary_df, site_label, action_date, pre_s, pre_e, post_s, post_e):
+    """Automated wording fokus ke SLA KPI (Avail, Access, Retain) + Max Active User & Total Payload."""
+    improve_list, maintain_list, degrade_list = [], [], []
+    for _, r in summary_df.iterrows():
+        kpi = str(r["KPI Indicator"]).strip()
+        if kpi not in FOCUS_CAPTION_KPIS:
+            continue
+        st_txt = str(r["Status"])
+        g_txt = str(r["Growth (%)"])
+        short_name = (
+            kpi.replace(" (%)", "")
+            .replace(" (GB)", "")
+            .replace("Max Active User", "Max User")
+            .replace("Total Payload", "Payload")
+        )
+        if "Improve" in st_txt:
+            improve_list.append(f"{short_name} ({g_txt})")
+        elif "Degrade" in st_txt:
+            degrade_list.append(f"{short_name} ({g_txt})")
+        elif "Maintain" in st_txt:
+            maintain_list.append(f"{short_name} ({g_txt})")
+
+    lines = [
+        f"Evaluasi SLA & Traffic {site_label} | Action: {action_date.strftime('%d %b %Y')} "
+        f"(PRE: {pre_s.strftime('%d %b')}–{pre_e.strftime('%d %b')} vs POST: {post_s.strftime('%d %b')}–{post_e.strftime('%d %b %Y')})."
+    ]
+    if improve_list:
+        lines.append(f"• Improve (≥5%): {', '.join(improve_list)}.")
+    if maintain_list:
+        lines.append(f"• Maintain (-5% s/d 5%): {', '.join(maintain_list)}.")
+    if degrade_list:
+        lines.append(f"• Degrade (≤-5%): {', '.join(degrade_list)} — perlu pengecekan lanjutan.")
+    if not degrade_list and improve_list:
+        lines.append("• Kesimpulan: SLA KPI & traffic membaik tanpa degradasi signifikan.")
+    elif degrade_list:
+        lines.append("• Kesimpulan: Terdapat penurunan ≥5% pada SLA/traffic, disarankan audit site & parameter.")
+    return "\n".join(lines)
+
+
+def _render_grid_9_chart_png(df_plot, imp_suffix, action_lbl_str, sla_threshold):
+    """Render 9 chart KPI menjadi 1 gambar gabungan grid 3x3 (1 attachment PNG)."""
+    chart_specs = [
+        ("Availability (%)", f"Avg of Availability (%) - {imp_suffix}", "line", sla_threshold),
+        ("Accessibility (%)", f"Avg of Accessibility (%) - {imp_suffix}", "line", sla_threshold),
+        ("Retainability (%)", f"Avg of Retainability (%) - {imp_suffix}", "line", sla_threshold),
+        ("Max_Active_User", f"Max Active User - {imp_suffix}", "area", None),
+        ("Total Payload (GB)", f"Total Payload (GB) - {imp_suffix}", "area", None),
+        ("DL PRB (%)", f"Avg of DL PRB Utilization (%) - {imp_suffix}", "line", None),
+        ("Cell_DL_Thp_Plot", f"Avg of Cell DL Thp (Mbps) - {imp_suffix}", "line", None),
+        ("User_DL_Thp_Plot", f"Avg of User DL Thp (Mbps) - {imp_suffix}", "line", None),
+        ("UL PRB (%)", f"Avg of UL PRB Utilization (%) - {imp_suffix}", "line", None),
+    ]
+
+    fig, axes = plt.subplots(3, 3, figsize=(12.6, 4.35), dpi=200)
     fig.patch.set_facecolor("#FFFFFF")
-    ax.set_facecolor("#FFFFFF")
 
     xs = list(range(len(df_plot)))
     labels = df_plot["Time_Label"].tolist()
-    ys = df_plot[y_col].values
+    act_idx = labels.index(action_lbl_str) if action_lbl_str in labels else None
 
-    if chart_type == "area":
-        ax.fill_between(xs, ys, color="#6B8EAE", alpha=0.45)
-        ax.plot(xs, ys, color="#3B6998", linewidth=1.3, marker="o", markersize=2.8)
-    else:
-        ax.plot(xs, ys, color="#3B6998", linewidth=1.5, marker="o", markersize=3.0)
+    for idx, (y_col, t_txt, c_type, bl) in enumerate(chart_specs):
+        ax = axes[idx // 3, idx % 3]
+        ax.set_facecolor("#FFFFFF")
+        if not df_plot.empty and y_col in df_plot.columns:
+            ys = df_plot[y_col].values
+            if c_type == "area":
+                ax.fill_between(xs, ys, color="#6B8EAE", alpha=0.42)
+                ax.plot(xs, ys, color="#3B6998", linewidth=1.35, marker="o", markersize=2.8)
+            else:
+                ax.plot(xs, ys, color="#3B6998", linewidth=1.5, marker="o", markersize=3.0)
 
-    if baseline is not None:
-        ax.axhline(baseline, color="#E15759", linewidth=1.0, linestyle="-")
+            if bl is not None:
+                ax.axhline(bl, color="#E15759", linewidth=1.0, linestyle="-")
+            if act_idx is not None:
+                ax.axvline(act_idx, color="#F37021", linewidth=1.25, linestyle="--")
 
-    if action_lbl_str in labels:
-        act_idx = labels.index(action_lbl_str)
-        ax.axvline(act_idx, color="#F37021", linewidth=1.2, linestyle="--")
+        ax.set_title(t_txt, fontsize=7.6, fontweight="bold", color="#1E293B", pad=3)
+        ax.set_xticks(xs)
+        ax.set_xticklabels(
+            labels,
+            fontsize=6.2,
+            color="#64748B",
+            rotation=25 if len(labels) > 6 else 0,
+        )
+        ax.tick_params(axis="y", labelsize=6.3, colors="#64748B")
+        ax.grid(axis="y", color="#E2E8F0", linewidth=0.55)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_color("#CBD5E1")
+        ax.spines["bottom"].set_color("#CBD5E1")
 
-    ax.set_title(title_text, fontsize=7.5, fontweight="bold", color="#1E293B", pad=4)
-    ax.set_xticks(xs)
-    ax.set_xticklabels(labels, fontsize=5.8, color="#64748B", rotation=25 if len(labels) > 6 else 0)
-    ax.tick_params(axis="y", labelsize=6, colors="#64748B")
-    ax.grid(axis="y", color="#E2E8F0", linewidth=0.5)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#CBD5E1")
-    ax.spines["bottom"].set_color("#CBD5E1")
-
-    plt.tight_layout(pad=0.35)
+    fig.subplots_adjust(left=0.045, right=0.99, top=0.93, bottom=0.11, wspace=0.18, hspace=0.42)
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=200, bbox_inches="tight")
+    fig.savefig(buf, format="png", dpi=200, bbox_inches="tight", pad_inches=0.04)
     plt.close(fig)
     buf.seek(0)
     return buf
@@ -4684,11 +4751,10 @@ def _build_imp_pptx(
     caption_text,
     template_path="template report.pptx",
 ):
-    """Susun 1 slide PPTX 16:9 berisi Header, Tabel, 9 Chart KPI, dan Caption."""
+    """Susun 1 slide PPTX 16:9 presisi: Header, Tabel 9 KPI (tanpa terpotong), 1 Gambar 3x3, Caption."""
     if os.path.exists(template_path):
         prs = Presentation(template_path)
         slide = prs.slides[0]
-        # Bersihkan textbox/placeholder lama jika ada, sisakan background/gambar logo template
         for shp in list(slide.shapes):
             if shp.has_text_frame and shp.text_frame.text.strip():
                 sp = shp._element
@@ -4697,17 +4763,17 @@ def _build_imp_pptx(
         prs = Presentation()
         prs.slide_width = Inches(13.333)
         prs.slide_height = Inches(7.5)
-        slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
 
-    # --- 1. HEADER ---
-    tb_title = slide.shapes.add_textbox(Inches(0.35), Inches(0.18), Inches(10.8), Inches(0.45))
+    # 1. Header (sisakan area kanan atas untuk logo Alita pada template)
+    tb_title = slide.shapes.add_textbox(Inches(0.35), Inches(0.14), Inches(10.6), Inches(0.46))
     tf_t = tb_title.text_frame
     tf_t.word_wrap = True
     tf_t.margin_left = tf_t.margin_top = tf_t.margin_right = tf_t.margin_bottom = 0
     p_t = tf_t.paragraphs[0]
     r_t = p_t.add_run()
     r_t.text = f"SITE IMPROVEMENT REPORT (PRE vs POST) — {site_title_plain}"
-    r_t.font.size = Pt(15)
+    r_t.font.size = Pt(14)
     r_t.font.bold = True
     r_t.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
 
@@ -4718,17 +4784,23 @@ def _build_imp_pptx(
         f"PRE: {pre_s.strftime('%d %b')}–{pre_e.strftime('%d %b %Y')}   |   "
         f"POST: {post_s.strftime('%d %b')}–{post_e.strftime('%d %b %Y')}"
     )
-    r_sub.font.size = Pt(8.5)
+    r_sub.font.size = Pt(8.2)
     r_sub.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
 
-    # --- 2. TABEL PRE vs POST (Kiri Atas) ---
+    # 2. Tabel PRE vs POST (tinggi dikunci per row agar row ke-9 tidak ketutup)
     cols = list(summary_df.columns)
     n_rows = len(summary_df) + 1
     n_cols = len(cols)
+    tbl_top = 0.68
+    tbl_height = 1.98
     tbl_shape = slide.shapes.add_table(
-        n_rows, n_cols, Inches(0.35), Inches(0.75), Inches(12.63), Inches(1.82)
+        n_rows, n_cols, Inches(0.35), Inches(tbl_top), Inches(12.63), Inches(tbl_height)
     )
     tbl = tbl_shape.table
+
+    row_h = Inches(tbl_height / max(n_rows, 1))
+    for ri in range(n_rows):
+        tbl.rows[ri].height = row_h
 
     col_widths = [2.75, 1.95, 1.95, 1.68, 1.50, 1.60]
     if n_cols == 6:
@@ -4741,15 +4813,16 @@ def _build_imp_pptx(
         cell.fill.solid()
         cell.fill.fore_color.rgb = RGBColor(0x1E, 0x3A, 0x5F)
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+        cell.margin_top = cell.margin_bottom = Pt(1)
         p = cell.text_frame.paragraphs[0]
         p.alignment = PP_ALIGN.LEFT if ci == 0 else PP_ALIGN.CENTER
         r = p.add_run()
         r.text = str(col_name)
-        r.font.size = Pt(7.5)
+        r.font.size = Pt(7.2)
         r.font.bold = True
         r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
 
-    for ri, row in summary_df.iterrows():
+    for ri, (_, row) in enumerate(summary_df.iterrows()):
         for ci, col_name in enumerate(cols):
             cell = tbl.cell(ri + 1, ci)
             val = str(row[col_name])
@@ -4766,61 +4839,44 @@ def _build_imp_pptx(
                     RGBColor(0xFF, 0xFF, 0xFF) if ri % 2 == 0 else RGBColor(0xF8, 0xFA, 0xFC)
                 )
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            cell.margin_top = cell.margin_bottom = Pt(0.8)
             p = cell.text_frame.paragraphs[0]
             p.alignment = PP_ALIGN.LEFT if ci == 0 else PP_ALIGN.CENTER
             r = p.add_run()
             r.text = val
-            r.font.size = Pt(7.2)
+            r.font.size = Pt(6.9)
             r.font.bold = (ci == 0 or ci == n_cols - 1)
             r.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
 
-    # --- 3. 9 CHART KPI (Grid 3x3 di Tengah) ---
-    action_lbl_str = imp_action_date.strftime("%d %b")
-    chart_specs = [
-        ("Availability (%)", f"Avg of Availability (%) - {imp_suffix}", "line", sla_threshold),
-        ("Accessibility (%)", f"Avg of Accessibility (%) - {imp_suffix}", "line", sla_threshold),
-        ("Retainability (%)", f"Avg of Retainability (%) - {imp_suffix}", "line", sla_threshold),
-        ("Max_Active_User", f"Max Active User - {imp_suffix}", "area", None),
-        ("Total Payload (GB)", f"Total Payload (GB) - {imp_suffix}", "area", None),
-        ("DL PRB (%)", f"Avg of DL PRB Utilization (%) - {imp_suffix}", "line", None),
-        ("Cell_DL_Thp_Plot", f"Avg of Cell DL Thp (Mbps) - {imp_suffix}", "line", None),
-        ("User_DL_Thp_Plot", f"Avg of User DL Thp (Mbps) - {imp_suffix}", "line", None),
-        ("UL PRB (%)", f"Avg of UL PRB Utilization (%) - {imp_suffix}", "line", None),
-    ]
-
+    # 3. 1 Gambar Gabungan 9 Chart (3x3) di bawah tabel dengan jarak aman
     if not imp_ts.empty:
-        start_x, start_y = 0.35, 2.68
-        chart_w, chart_h = 4.10, 1.24
-        gap_x, gap_y = 0.16, 0.08
-        for idx, (y_col, t_txt, c_type, bl) in enumerate(chart_specs):
-            r_i = idx // 3
-            c_i = idx % 3
-            png_buf = _render_mini_chart_png(imp_ts, y_col, t_txt, action_lbl_str, c_type, bl)
-            slide.shapes.add_picture(
-                png_buf,
-                Inches(start_x + c_i * (chart_w + gap_x)),
-                Inches(start_y + r_i * (chart_h + gap_y)),
-                width=Inches(chart_w),
-                height=Inches(chart_h),
-            )
+        action_lbl_str = imp_action_date.strftime("%d %b")
+        grid_buf = _render_grid_9_chart_png(imp_ts, imp_suffix, action_lbl_str, sla_threshold)
+        slide.shapes.add_picture(
+            grid_buf,
+            Inches(0.35),
+            Inches(2.76),
+            width=Inches(12.63),
+            height=Inches(3.86),
+        )
 
-    # --- 4. AUTOMATED CAPTION / WORDING (Bawah Slide) ---
-    cap_shape = slide.shapes.add_textbox(Inches(0.35), Inches(6.62), Inches(12.63), Inches(0.76))
+    # 4. Caption / Kesimpulan (fokus SLA KPI + User & Payload)
+    cap_shape = slide.shapes.add_textbox(Inches(0.35), Inches(6.70), Inches(12.63), Inches(0.68))
     tf_c = cap_shape.text_frame
     tf_c.word_wrap = True
     tf_c.margin_left = Inches(0.08)
     tf_c.margin_right = Inches(0.08)
-    tf_c.margin_top = Inches(0.04)
-    tf_c.margin_bottom = Inches(0.04)
+    tf_c.margin_top = Inches(0.03)
+    tf_c.margin_bottom = Inches(0.03)
     cap_shape.fill.solid()
     cap_shape.fill.fore_color.rgb = RGBColor(0xF1, 0xF5, 0xF9)
 
     for li, line in enumerate(caption_text.split("\n")):
         p = tf_c.paragraphs[0] if li == 0 else tf_c.add_paragraph()
-        p.space_after = Pt(1.5)
+        p.space_after = Pt(1.0)
         r = p.add_run()
         r.text = line
-        r.font.size = Pt(7.5 if li > 0 else 8.0)
+        r.font.size = Pt(7.3 if li > 0 else 7.8)
         r.font.bold = (li == 0)
         r.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
 

@@ -4829,60 +4829,7 @@ def _build_imp_pptx(
     out_buf.seek(0)
     return out_buf
 
-
-	# --- AUTOMATION WORDING / CAPTION ---
-        imp_caption_text = _generate_imp_caption(
-            imp_summary_df,
-            imp_suffix,
-            imp_action_date,
-            pre_s,
-            pre_e,
-            post_s,
-            post_e,
-        )
-        with st.container(border=True):
-            st.markdown(
-                "<div style='font-size:0.86rem;font-weight:700;margin-bottom:4px;'>"
-                "📝 Automated Executive Summary / Caption</div>",
-                unsafe_allow_html=True,
-            )
-            st.text_area(
-                "Edit caption sebelum export PPTX (opsional):",
-                value=imp_caption_text,
-                height=110,
-                label_visibility="collapsed",
-                key=f"imp_cap_{imp_suffix}_{imp_action_date}",
-            )
-
-        # --- TOMBOL DOWNLOAD PPTX (1 SLIDE) ---
-        with ic5:
-            pptx_buf = _build_imp_pptx(
-                summary_df=imp_summary_df,
-                imp_ts=imp_ts,
-                imp_suffix=imp_suffix,
-                site_title_plain=imp_sel_site,
-                imp_action_date=imp_action_date,
-                pre_s=pre_s,
-                pre_e=pre_e,
-                post_s=post_s,
-                post_e=post_e,
-                sla_threshold=sla_threshold,
-                caption_text=st.session_state.get(
-                    f"imp_cap_{imp_suffix}_{imp_action_date}", imp_caption_text
-                ),
-                template_path="template report.pptx",
-            )
-            st.download_button(
-                "📊 Report PPTX",
-                data=pptx_buf,
-                file_name=f"Site_Improvement_{imp_suffix}_{imp_action_date}.pptx",
-                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                use_container_width=True,
-                key="dl_imp_pptx",
-            )
-			
-
-
+	
 if tab_imp is not None:
     with tab_imp:
         import datetime as _imp_dt

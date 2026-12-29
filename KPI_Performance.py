@@ -1893,7 +1893,6 @@ else:
             "🚐 Regional Visit EOS",
         ]
     )
-    
 # =========================================================
 # TAB 1: DASHBOARD PROVINSI & SLA
 # =========================================================
@@ -4891,10 +4890,25 @@ if tab_imp is not None:
                         annotation_font=dict(size=9.5, color="#64748B"),
                     )
                 if action_lbl_str in df_plot["Time_Label"].tolist():
-                    fig.add_vline(
-                        x=action_lbl_str, line_dash="dash", line_color="#F37021", line_width=1.8,
-                        annotation_text="Action", annotation_position="top",
-                        annotation_font=dict(size=9.5, color="#F37021"),
+                    fig.add_shape(
+                        type="line",
+                        x0=action_lbl_str,
+                        x1=action_lbl_str,
+                        y0=0,
+                        y1=1,
+                        xref="x",
+                        yref="paper",
+                        line=dict(dash="dash", color="#F37021", width=1.8),
+                    )
+                    fig.add_annotation(
+                        x=action_lbl_str,
+                        y=1.0,
+                        xref="x",
+                        yref="paper",
+                        text="Action",
+                        showarrow=False,
+                        yshift=10,
+                        font=dict(size=9.5, color="#F37021"),
                     )
                 fig.update_layout(
                     title=dict(text=title_text, font=dict(size=13, color="#1E293B"), x=0.5, xanchor="center"),
@@ -4928,3 +4942,8 @@ if tab_imp is not None:
             gc.collect()
 
         st.markdown('<div id="imp-capture-end"></div>', unsafe_allow_html=True)
+		
+		st.caption(
+            f"Rows matched — PRE: {len(pre_df_imp)} | POST: {len(post_df_imp)} | "
+            f"Max date in filtered_df: {filtered_df['Date_Parsed'].max().date()}"
+        )

@@ -4767,15 +4767,29 @@ if tab_imp is not None:
             v_post = post_vals[k_name]
             if pd.notna(v_pre) and pd.notna(v_post):
                 delta = v_post - v_pre
-                pct_chg = (delta / abs(v_pre) * 100.0) if v_pre != 0 else float("nan")
-                if abs(delta) < 1e-6:
-                    status = "⚪ Maintain"
-                elif (delta > 0 and higher_is_better) or (delta < 0 and not higher_is_better):
+
+                # Growth relatif (%), lalu di-clamp ke [-100%, +100%] sesuai request
+                if v_pre != 0:
+                    raw_pct = (delta / abs(v_pre)) * 100.0
+                    pct_chg = max(-100.0, min(100.0, raw_pct))
+                    p_str = f"{pct_chg:+.2f}%"
+                else:
+                    pct_chg = 100.0 if v_post > 0 else 0.0
+                    p_str = f"{pct_chg:+.2f}%" if v_post != 0 else "0.00%"
+
+                # Arah perubahan yang menguntungkan:
+                # - KPI higher_is_better (Avail, Acc, Ret, User, Payload, Thp): naik = positif
+                # - KPI lower_is_better (DL PRB, UL PRB): turun = positif
+                eff_pct = pct_chg if higher_is_better else -pct_chg
+
+                if eff_pct >= 5.0:
                     status = "🟢 Improve"
+                elif eff_pct >= 0.0:
+                    status = "⚪ Maintain"
                 else:
                     status = "🔴 Degrade"
+
                 d_str = f"{delta:+{fmt_s}}"
-                p_str = f"{pct_chg:+.2f}%" if pd.notna(pct_chg) else "-"
             else:
                 d_str, p_str, status = "-", "-", "⚠️ No Data"
 
@@ -4942,3 +4956,8 @@ if tab_imp is not None:
             gc.collect()
 
         st.markdown('<div id="imp-capture-end"></div>', unsafe_allow_html=True)
+		
+		st.caption(
+            f"Rows matched — PRE: {len(pre_df_imp)} | POST: {len(post_df_imp)} | "
+            f"Max date in filtered_df: {filtered_df['Date_Parsed'].max().date()}"
+        )

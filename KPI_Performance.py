@@ -4750,24 +4750,16 @@ if tab_imp is not None:
 
         # --- TABEL PRE vs POST ---
         kpi_meta = [
-            ("Availability (%)", True, ".2f"),
-            ("Accessibility (%)", True, ".3f"),
-            ("Retainability (%)", True, ".3f"),
+            ("Availability (%)"),
+            ("Accessibility (%)"),
+            ("Retainability (%)"),
             ("Max Active User", True, ",.0f"),
             ("Total Payload (GB)", True, ",.2f"),
-            ("DL PRB Utilization (%)", False, ".2f"),
-            ("DL Throughput Cell (Mbps)", True, ".2f"),
+            ("DL PRB Utilization (%)"),
+            ("DL Throughput Cell (Mbps)"),
             ("DL Throughput User (Mbps)", True, ".2f"),
             ("UL PRB Utilization (%)", False, ".2f"),
         ]
-
-       pct_kpis = {
-            "Availability (%)",
-            "Accessibility (%)",
-            "Retainability (%)",
-            "DL PRB Utilization (%)",
-            "UL PRB Utilization (%)",
-        }
 
         tbl_rows = []
         for k_name, higher_is_better, fmt_s in kpi_meta:

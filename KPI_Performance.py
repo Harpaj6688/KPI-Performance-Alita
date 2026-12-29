@@ -4749,7 +4749,7 @@ if tab_imp is not None:
         post_vals = _calc_9_kpi(post_df_imp)
 
         # --- TABEL PRE vs POST ---
-   kpi_meta = [
+       kpi_meta = [
             ("Availability (%)", True, ".2f"),
             ("Accessibility (%)", True, ".3f"),
             ("Retainability (%)", True, ".3f"),
@@ -4760,7 +4760,13 @@ if tab_imp is not None:
             ("DL Throughput User (Mbps)", True, ".2f"),
             ("UL PRB Utilization (%)", False, ".2f"),
         ]
-
+ pct_kpis = {
+            "Availability (%)",
+            "Accessibility (%)",
+            "Retainability (%)",
+            "DL PRB Utilization (%)",
+            "UL PRB Utilization (%)",
+        }
         tbl_rows = []
         for k_name, higher_is_better, fmt_s in kpi_meta:
             v_pre = pre_vals[k_name]

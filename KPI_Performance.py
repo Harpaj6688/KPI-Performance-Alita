@@ -4761,33 +4761,44 @@ if tab_imp is not None:
             ("UL PRB Utilization (%)", False, ".2f"),
         ]
 
+       pct_kpis = {
+            "Availability (%)",
+            "Accessibility (%)",
+            "Retainability (%)",
+            "DL PRB Utilization (%)",
+            "UL PRB Utilization (%)",
+        }
+
         tbl_rows = []
         for k_name, higher_is_better, fmt_s in kpi_meta:
             v_pre = pre_vals[k_name]
             v_post = post_vals[k_name]
             if pd.notna(v_pre) and pd.notna(v_post):
                 delta = v_post - v_pre
+                is_pct_kpi = k_name in pct_kpis
 
-                # Growth relatif (%), lalu di-clamp ke [-100%, +100%] sesuai request
-                if v_pre != 0:
-                    raw_pct = (delta / abs(v_pre)) * 100.0
-                    pct_chg = max(-100.0, min(100.0, raw_pct))
+                if is_pct_kpi:
+                    # Metrik satuan %: pakai selisih langsung (percentage points), di-clamp [-100, 100]
+                    pct_chg = max(-100.0, min(100.0, float(delta)))
                     p_str = f"{pct_chg:+.2f}%"
                 else:
-                    pct_chg = 100.0 if v_post > 0 else 0.0
-                    p_str = f"{pct_chg:+.2f}%" if v_post != 0 else "0.00%"
+                    # Metrik non-% (Payload, User, Throughput): growth relatif (boleh > 100%)
+                    if v_pre != 0:
+                        pct_chg = (delta / abs(v_pre)) * 100.0
+                        p_str = f"{pct_chg:+.2f}%"
+                    else:
+                        pct_chg = 100.0 if v_post > 0 else 0.0
+                        p_str = "NEW" if v_post > 0 else "0.00%"
 
-                # Arah perubahan yang menguntungkan:
-                # - KPI higher_is_better (Avail, Acc, Ret, User, Payload, Thp): naik = positif
-                # - KPI lower_is_better (DL PRB, UL PRB): turun = positif
+                # Arah menguntungkan: PRB turun = positif, KPI lain naik = positif
                 eff_pct = pct_chg if higher_is_better else -pct_chg
 
                 if eff_pct >= 5.0:
                     status = "🟢 Improve"
-                elif eff_pct >= 0.0:
-                    status = "⚪ Maintain"
-                else:
+                elif eff_pct <= -5.0:
                     status = "🔴 Degrade"
+                else:
+                    status = "⚪ Maintain"
 
                 d_str = f"{delta:+{fmt_s}}"
             else:

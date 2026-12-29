@@ -4942,8 +4942,3 @@ if tab_imp is not None:
             gc.collect()
 
         st.markdown('<div id="imp-capture-end"></div>', unsafe_allow_html=True)
-		
-		st.caption(
-            f"Rows matched — PRE: {len(pre_df_imp)} | POST: {len(post_df_imp)} | "
-            f"Max date in filtered_df: {filtered_df['Date_Parsed'].max().date()}"
-        )

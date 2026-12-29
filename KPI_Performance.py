@@ -1870,20 +1870,21 @@ for _col in site_meta_df.columns:
 IS_FULL_ACCESS = CURRENT_USER.get("access") == "ALL"
 
 if IS_FULL_ACCESS:
-    tab_prov, tab_site, tab_vsat, tab_power, tab_analisa, tab_visit = st.tabs(
+    tab_prov, tab_site, tab_vsat, tab_power, tab_analisa, tab_imp, tab_visit = st.tabs(
         [
             "🗺️ Dashboard Provinsi & SLA",
             "📡 Site-Level KPI Monitor",
             "🛰️ Data VSAT Monitoring",
             "🔋 Power System Monitoring",
             "🧠 Analisa KPI & Root Cause",
-			"📈 Site Improvement",
+            "📈 Site Improvement",
             "🚐 Regional Visit EOS",
         ]
     )
 else:
     tab_prov = None
     tab_analisa = None
+    tab_imp = None
     tab_site, tab_vsat, tab_power, tab_visit = st.tabs(
         [
             "📡 Site-Level KPI Monitor",

@@ -1877,6 +1877,7 @@ if IS_FULL_ACCESS:
             "🛰️ Data VSAT Monitoring",
             "🔋 Power System Monitoring",
             "🧠 Analisa KPI & Root Cause",
+			"📈 Site Improvement",
             "🚐 Regional Visit EOS",
         ]
     )
@@ -4575,3 +4576,354 @@ with tab_visit:
 
 
 
+# =========================================================
+# TAB 6: SITE IMPROVEMENT (PRE vs POST) — FULL ACCESS ONLY
+# =========================================================
+if tab_imp is not None:
+    with tab_imp:
+        import datetime as _imp_dt
+
+        imp_min_d = filtered_df["Date_Parsed"].min().date()
+        imp_max_d = filtered_df["Date_Parsed"].max().date()
+        default_action_d = max(
+            imp_min_d + _imp_dt.timedelta(days=3),
+            min(imp_max_d - _imp_dt.timedelta(days=3), imp_max_d),
+        )
+
+        # --- FILTER KONTROL ---
+        with st.container(border=True):
+            ic1, ic2, ic3, ic4, ic5 = st.columns([1.45, 0.90, 1.05, 1.05, 0.72])
+            raw_imp_labels = (
+                site_meta_df["Site ID"].astype(str)
+                + " | "
+                + site_meta_df["Site ID Opsel"].astype(str)
+                + " - "
+                + site_meta_df["Site Name"].astype(str)
+            ).tolist()
+            imp_site_opts = ["ALL SITES (Aggregate Terfilter)"] + sorted(
+                str(x) for x in raw_imp_labels if x is not None
+            )
+
+            with ic1:
+                imp_sel_site = st.selectbox(
+                    "🎯 Pilih Site ID Improvement:",
+                    imp_site_opts,
+                    index=0,
+                    key="imp_site_selector",
+                )
+            with ic2:
+                imp_action_date = st.date_input(
+                    "🛠️ Tanggal Action:",
+                    value=default_action_d,
+                    min_value=imp_min_d,
+                    max_value=imp_max_d,
+                    key="imp_action_date",
+                )
+
+            # Hitung default 3 hari ke belakang & 3 hari ke depan dari Tanggal Action
+            def_pre_s = max(imp_min_d, imp_action_date - _imp_dt.timedelta(days=3))
+            def_pre_e = max(imp_min_d, imp_action_date - _imp_dt.timedelta(days=1))
+            def_post_s = min(imp_max_d, imp_action_date + _imp_dt.timedelta(days=1))
+            def_post_e = min(imp_max_d, imp_action_date + _imp_dt.timedelta(days=3))
+
+            with ic3:
+                imp_pre_range = st.date_input(
+                    "⬅️ Periode PRE (Default -3 Hari):",
+                    value=(def_pre_s, def_pre_e),
+                    min_value=imp_min_d,
+                    max_value=imp_max_d,
+                    key=f"imp_pre_range_{imp_action_date}",
+                )
+            with ic4:
+                imp_post_range = st.date_input(
+                    "➡️ Periode POST (Default +3 Hari):",
+                    value=(def_post_s, def_post_e),
+                    min_value=imp_min_d,
+                    max_value=imp_max_d,
+                    key=f"imp_post_range_{imp_action_date}",
+                )
+
+            def _unpack_range(r, fb_s, fb_e):
+                if isinstance(r, (tuple, list)) and len(r) == 2:
+                    return r[0], r[1]
+                elif isinstance(r, (tuple, list)) and len(r) == 1:
+                    return r[0], r[0]
+                return (r, r) if r else (fb_s, fb_e)
+
+            pre_s, pre_e = _unpack_range(imp_pre_range, def_pre_s, def_pre_e)
+            post_s, post_e = _unpack_range(imp_post_range, def_post_s, def_post_e)
+
+            if imp_sel_site == "ALL SITES (Aggregate Terfilter)":
+                imp_base_df = filtered_df
+                imp_suffix = "ALL_SITES"
+                imp_scope_meta = f"Scope: <b>ALL SITES ({imp_base_df['Site ID'].nunique()} Site)</b>"
+            else:
+                imp_sid = imp_sel_site.split(" | ")[0].strip()
+                imp_base_df = filtered_df[filtered_df["Site ID"].astype(str) == imp_sid]
+                imp_suffix = imp_sid
+                imp_mrow = site_meta_df[site_meta_df["Site ID"] == imp_sid].iloc[0]
+                imp_scope_meta = (
+                    f"Site: <b>{html.escape(str(imp_mrow['Site ID']))} ({html.escape(str(imp_mrow['Site ID Opsel']))}) "
+                    f"— {html.escape(str(imp_mrow['Site Name']))}</b>"
+                )
+
+            with ic5:
+                render_capture_button("Site_Improvement_Report", imp_suffix, "imp-capture-start", "imp-capture-end")
+
+        pre_df_imp = imp_base_df[
+            (imp_base_df["Date_Parsed"].dt.date >= pre_s)
+            & (imp_base_df["Date_Parsed"].dt.date <= pre_e)
+        ]
+        post_df_imp = imp_base_df[
+            (imp_base_df["Date_Parsed"].dt.date >= post_s)
+            & (imp_base_df["Date_Parsed"].dt.date <= post_e)
+        ]
+
+        # Gabungkan range tanggal untuk grafik tren (dari paling awal sampai paling akhir)
+        chart_s = min(pre_s, post_s, imp_action_date)
+        chart_e = max(pre_e, post_e, imp_action_date)
+        imp_chart_src = imp_base_df[
+            (imp_base_df["Date_Parsed"].dt.date >= chart_s)
+            & (imp_base_df["Date_Parsed"].dt.date <= chart_e)
+        ]
+
+        st.markdown('<div id="imp-capture-start"></div>', unsafe_allow_html=True)
+        st.markdown(
+            render_collab_banner(
+                "SITE IMPROVEMENT EVALUATION (PRE vs POST) — PAKET 6",
+                f"{imp_scope_meta} &nbsp;|&nbsp; Action: <b>{imp_action_date.strftime('%d %b %Y')}</b> &nbsp;|&nbsp; "
+                f"PRE: <b>{pre_s.strftime('%d %b')}–{pre_e.strftime('%d %b %Y')}</b> &nbsp;|&nbsp; "
+                f"POST: <b>{post_s.strftime('%d %b')}–{post_e.strftime('%d %b %Y')}</b>",
+            ),
+            unsafe_allow_html=True,
+        )
+
+        # --- HELPER HITUNG 9 KPI ---
+        def _calc_9_kpi(df_sub: pd.DataFrame) -> dict:
+            if df_sub.empty:
+                return {
+                    "Availability (%)": float("nan"),
+                    "Accessibility (%)": float("nan"),
+                    "Retainability (%)": float("nan"),
+                    "Max Active User": float("nan"),
+                    "Total Payload (GB)": float("nan"),
+                    "DL PRB Utilization (%)": float("nan"),
+                    "DL Throughput Cell (Mbps)": float("nan"),
+                    "DL Throughput User (Mbps)": float("nan"),
+                    "UL PRB Utilization (%)": float("nan"),
+                }
+            av = (df_sub["Availability Num"].sum() / max(df_sub["Availability Denum"].sum(), 1)) * 100.0
+            v_acc = df_sub[get_valid_acc_mask(df_sub)]
+            if not v_acc.empty and v_acc["RRC Setup SR Denum"].sum() > 0:
+                acc = (
+                    (v_acc["RRC Setup SR Num"].sum() / max(v_acc["RRC Setup SR Denum"].sum(), 1))
+                    * (v_acc["ERAB Setup SR Num"].sum() / max(v_acc["ERAB Setup SR Denum"].sum(), 1))
+                    * (v_acc["S1 Signaling SR Num"].sum() / max(v_acc["S1 Signaling SR Denum"].sum(), 1))
+                ) * 100.0
+            elif not v_acc.empty and v_acc["Accessibility (%)"].notna().any():
+                acc = float(v_acc["Accessibility (%)"].mean())
+            else:
+                acc = float("nan")
+
+            v_ret = df_sub[get_valid_ret_mask(df_sub)]
+            if not v_ret.empty and v_ret["Retainability Denum"].sum() > 0:
+                ret = (v_ret["Retainability Num"].sum() / max(v_ret["Retainability Denum"].sum(), 1)) * 100.0
+            elif not v_ret.empty and v_ret["Retainability (%)"].notna().any():
+                ret = float(v_ret["Retainability (%)"].mean())
+            else:
+                ret = float("nan")
+
+            return {
+                "Availability (%)": round(float(av), 2),
+                "Accessibility (%)": round(float(acc), 3) if pd.notna(acc) else float("nan"),
+                "Retainability (%)": round(float(ret), 3) if pd.notna(ret) else float("nan"),
+                "Max Active User": round(float(df_sub["Max Active User"].fillna(0).max()), 0),
+                "Total Payload (GB)": round(float(df_sub["Traffic/Payload (MB)"].fillna(0.0).sum() / 1024.0), 2),
+                "DL PRB Utilization (%)": round(float(df_sub["DL PRB Utilization (%)"].mean()), 2),
+                "DL Throughput Cell (Mbps)": round(float(df_sub["Cell Throughput DL (Mbps)"].mean()), 2),
+                "DL Throughput User (Mbps)": round(float(df_sub["User Throughput DL (Mbps)"].mean()), 2),
+                "UL PRB Utilization (%)": round(float(df_sub["UL PRB Utilization (%)"].mean()), 2),
+            }
+
+        pre_vals = _calc_9_kpi(pre_df_imp)
+        post_vals = _calc_9_kpi(post_df_imp)
+
+        # --- TABEL PRE vs POST ---
+        kpi_meta = [
+            ("Availability (%)", True, ".2f"),
+            ("Accessibility (%)", True, ".3f"),
+            ("Retainability (%)", True, ".3f"),
+            ("Max Active User", True, ",.0f"),
+            ("Total Payload (GB)", True, ",.2f"),
+            ("DL PRB Utilization (%)", False, ".2f"),
+            ("DL Throughput Cell (Mbps)", True, ".2f"),
+            ("DL Throughput User (Mbps)", True, ".2f"),
+            ("UL PRB Utilization (%)", False, ".2f"),
+        ]
+
+        tbl_rows = []
+        for k_name, higher_is_better, fmt_s in kpi_meta:
+            v_pre = pre_vals[k_name]
+            v_post = post_vals[k_name]
+            if pd.notna(v_pre) and pd.notna(v_post):
+                delta = v_post - v_pre
+                pct_chg = (delta / abs(v_pre) * 100.0) if v_pre != 0 else float("nan")
+                if abs(delta) < 1e-6:
+                    status = "⚪ Maintain"
+                elif (delta > 0 and higher_is_better) or (delta < 0 and not higher_is_better):
+                    status = "🟢 Improve"
+                else:
+                    status = "🔴 Degrade"
+                d_str = f"{delta:+{fmt_s}}"
+                p_str = f"{pct_chg:+.2f}%" if pd.notna(pct_chg) else "-"
+            else:
+                d_str, p_str, status = "-", "-", "⚠️ No Data"
+
+            tbl_rows.append({
+                "KPI Indicator": k_name,
+                f"PRE ({pre_s.strftime('%d %b')}–{pre_e.strftime('%d %b')})": f"{v_pre:{fmt_s}}" if pd.notna(v_pre) else "N/A",
+                f"POST ({post_s.strftime('%d %b')}–{post_e.strftime('%d %b')})": f"{v_post:{fmt_s}}" if pd.notna(v_post) else "N/A",
+                "Delta (Post - Pre)": d_str,
+                "Growth (%)": p_str,
+                "Status": status,
+            })
+
+        imp_summary_df = pd.DataFrame(tbl_rows)
+        with st.container(border=True):
+            th1, th2 = st.columns([3.5, 0.9])
+            with th1:
+                st.markdown(
+                    "<div style='font-size:0.88rem;font-weight:700;padding-top:3px;'>"
+                    "📋 Tabel Perbandingan KPI PRE vs POST</div>",
+                    unsafe_allow_html=True,
+                )
+            with th2:
+                st.download_button(
+                    "📥 CSV Tabel",
+                    data=imp_summary_df.to_csv(index=False).encode("utf-8"),
+                    file_name=f"Site_Improvement_PrePost_{imp_suffix}_{imp_action_date}.csv",
+                    mime="text/csv",
+                    key="dl_imp_prepost_csv",
+                )
+            st.dataframe(imp_summary_df, use_container_width=True, hide_index=True)
+
+        st.markdown("")
+
+        # --- 9 CHART SEPERTI DI SITE-LEVEL KPI MONITOR ---
+        if imp_chart_src.empty:
+            st.warning("Tidak ada data KPI harian pada rentang tanggal Pre–Post tersebut.")
+        else:
+            v_acc_imp = get_valid_acc_mask(imp_chart_src)
+            v_ret_imp = get_valid_ret_mask(imp_chart_src)
+            imp_tmp = pd.DataFrame({
+                "Time_Sort": imp_chart_src["Date_Parsed"].dt.floor("D"),
+                "Time_Label": imp_chart_src["Date_Parsed"].dt.strftime("%d %b"),
+                "Avail_Num": imp_chart_src["Availability Num"],
+                "Avail_Den": imp_chart_src["Availability Denum"],
+                "RRC_Num": imp_chart_src["RRC Setup SR Num"].where(v_acc_imp, nan_val),
+                "RRC_Den": imp_chart_src["RRC Setup SR Denum"].where(v_acc_imp, nan_val),
+                "ERAB_Num": imp_chart_src["ERAB Setup SR Num"].where(v_acc_imp, nan_val),
+                "ERAB_Den": imp_chart_src["ERAB Setup SR Denum"].where(v_acc_imp, nan_val),
+                "S1_Num": imp_chart_src["S1 Signaling SR Num"].where(v_acc_imp, nan_val),
+                "S1_Den": imp_chart_src["S1 Signaling SR Denum"].where(v_acc_imp, nan_val),
+                "Ret_Num": imp_chart_src["Retainability Num"].where(v_ret_imp, nan_val),
+                "Ret_Den": imp_chart_src["Retainability Denum"].where(v_ret_imp, nan_val),
+                "Max_User": imp_chart_src["Max Active User"].fillna(0),
+                "Payload": imp_chart_src["Traffic/Payload (MB)"].fillna(0.0),
+                "DL_PRB": imp_chart_src["DL PRB Utilization (%)"],
+                "UL_PRB": imp_chart_src["UL PRB Utilization (%)"],
+                "Cell_DL": imp_chart_src["Cell Throughput DL (Mbps)"],
+                "User_DL": imp_chart_src["User Throughput DL (Mbps)"],
+            })
+            imp_ts = imp_tmp.groupby(["Time_Sort", "Time_Label"], as_index=False, observed=True).agg(
+                Avail_Num=("Avail_Num", "sum"), Avail_Den=("Avail_Den", "sum"),
+                RRC_Num=("RRC_Num", "sum"), RRC_Den=("RRC_Den", "sum"),
+                ERAB_Num=("ERAB_Num", "sum"), ERAB_Den=("ERAB_Den", "sum"),
+                S1_Num=("S1_Num", "sum"), S1_Den=("S1_Den", "sum"),
+                Ret_Num=("Ret_Num", "sum"), Ret_Den=("Ret_Den", "sum"),
+                Max_Active_User=("Max_User", "max"),
+                Total_Payload_GB=("Payload", lambda x: x.sum() / 1024.0),
+                DL_PRB=("DL_PRB", "mean"), Cell_DL_Thp=("Cell_DL", "mean"),
+                User_DL_Thp=("User_DL", "mean"), UL_PRB=("UL_PRB", "mean"),
+            ).sort_values("Time_Sort")
+            del imp_tmp
+
+            imp_ts["Availability (%)"] = (imp_ts["Avail_Num"] / imp_ts["Avail_Den"].replace(0, nan_val) * 100).fillna(0.0).round(2)
+            imp_ts["Accessibility (%)"] = (
+                (imp_ts["RRC_Num"] / imp_ts["RRC_Den"].replace(0, nan_val))
+                * (imp_ts["ERAB_Num"] / imp_ts["ERAB_Den"].replace(0, nan_val))
+                * (imp_ts["S1_Num"] / imp_ts["S1_Den"].replace(0, nan_val)) * 100
+            ).fillna(0.0).round(3)
+            imp_ts["Retainability (%)"] = (imp_ts["Ret_Num"] / imp_ts["Ret_Den"].replace(0, nan_val) * 100).fillna(0.0).round(3)
+            imp_ts["Total Payload (GB)"] = imp_ts["Total_Payload_GB"].fillna(0.0).round(2)
+            imp_ts["DL PRB (%)"] = imp_ts["DL_PRB"].round(2)
+            imp_ts["UL PRB (%)"] = imp_ts["UL_PRB"].round(2)
+            imp_ts["Cell_DL_Thp_Plot"] = imp_ts["Cell_DL_Thp"].round(2)
+            imp_ts["User_DL_Thp_Plot"] = imp_ts["User_DL_Thp"].round(2)
+
+            action_lbl_str = imp_action_date.strftime("%d %b")
+
+            def _render_imp_chart(df_plot, y_col, title_text, chart_type="line", baseline=None, y_fmt=".2f"):
+                fig = go.Figure()
+                if chart_type == "area":
+                    fig.add_trace(go.Scatter(
+                        x=df_plot["Time_Label"], y=df_plot[y_col],
+                        mode="lines+markers", fill="tozeroy",
+                        line=dict(color="#6B8EAE", width=1.8),
+                        fillcolor="rgba(107, 142, 174, 0.45)",
+                        hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}}</b><extra></extra>",
+                    ))
+                else:
+                    fig.add_trace(go.Scatter(
+                        x=df_plot["Time_Label"], y=df_plot[y_col],
+                        mode="lines+markers",
+                        line=dict(color="#3B6998", width=2.2),
+                        marker=dict(size=6, color="#3B6998"),
+                        connectgaps=True,
+                        hovertemplate=f"%{{x}}<br><b>%{{y:{y_fmt}}}</b><extra></extra>",
+                    ))
+                if baseline is not None:
+                    fig.add_hline(
+                        y=baseline, line_color="#E15759", line_width=1.4,
+                        annotation_text=f"Baseline ({baseline:.0f}%)",
+                        annotation_position="top left",
+                        annotation_font=dict(size=9.5, color="#64748B"),
+                    )
+                if action_lbl_str in df_plot["Time_Label"].tolist():
+                    fig.add_vline(
+                        x=action_lbl_str, line_dash="dash", line_color="#F37021", line_width=1.8,
+                        annotation_text="Action", annotation_position="top",
+                        annotation_font=dict(size=9.5, color="#F37021"),
+                    )
+                fig.update_layout(
+                    title=dict(text=title_text, font=dict(size=13, color="#1E293B"), x=0.5, xanchor="center"),
+                    height=245, margin=dict(l=35, r=15, t=36, b=45),
+                    plot_bgcolor="#FFFFFF", paper_bgcolor="#FFFFFF",
+                    xaxis=dict(type="category", title="", tickangle=-35 if len(df_plot) > 6 else 0, tickfont=dict(size=9, color="#64748B"), showgrid=False),
+                    yaxis=dict(title="", tickfont=dict(size=10, color="#64748B"), gridcolor="#F1F5F9"),
+                    showlegend=False,
+                )
+                with st.container(border=True):
+                    st.plotly_chart(fig, use_container_width=True)
+
+            imp_chart_specs = [
+                ("Availability (%)", f"Avg of Availability (%) - {imp_suffix}", "line", sla_threshold, ".2f"),
+                ("Accessibility (%)", f"Avg of Accessibility (%) - {imp_suffix}", "line", sla_threshold, ".3f"),
+                ("Retainability (%)", f"Avg of Retainability (%) - {imp_suffix}", "line", sla_threshold, ".3f"),
+                ("Max_Active_User", f"Max Active User - {imp_suffix}", "area", None, ",.0f"),
+                ("Total Payload (GB)", f"Total Payload (GB) - {imp_suffix}", "area", None, ",.2f"),
+                ("DL PRB (%)", f"Avg of DL PRB Utilization (%) - {imp_suffix}", "line", None, ".2f"),
+                ("Cell_DL_Thp_Plot", f"Avg of Cell DL Thp (Mbps) - {imp_suffix}", "line", None, ".2f"),
+                ("User_DL_Thp_Plot", f"Avg of User DL Thp (Mbps) - {imp_suffix}", "line", None, ".2f"),
+                ("UL PRB (%)", f"Avg of UL PRB Utilization (%) - {imp_suffix}", "line", None, ".2f"),
+            ]
+            for row_start in range(0, 9, 3):
+                cols_r = st.columns(3)
+                for cw, spec in zip(cols_r, imp_chart_specs[row_start:row_start + 3]):
+                    with cw:
+                        _render_imp_chart(imp_ts, *spec)
+
+            del imp_ts
+            gc.collect()
+
+        st.markdown('<div id="imp-capture-end"></div>', unsafe_allow_html=True)
